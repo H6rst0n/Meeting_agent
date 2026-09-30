@@ -240,9 +240,15 @@
             <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline">點此至 Google AI Studio 免費申請 API Key</a>
           </p>
         </div>
+        <div class="flex items-center gap-2">
+          <button id="test-key-btn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors">
+            🧪 測試連線
+          </button>
+        </div>
+        <div id="test-key-result" class="hidden p-2 rounded-lg text-[11px]"></div>
       </div>
-      <div class="mt-4 flex justify-end">
-        <button id="save-settings-btn" class="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs shadow">
+      <div class="mt-4 flex justify-end gap-2">
+        <button id="save-settings-btn" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow transition-colors">
           儲存並套用
         </button>
       </div>
@@ -306,6 +312,8 @@
           tabPanes: document.querySelectorAll('.tab-pane'),
           settingsModal: document.getElementById('settings-modal'),
           geminiKeyInput: document.getElementById('gemini-key-input'),
+          testKeyBtn: document.getElementById('test-key-btn'),
+          testKeyResult: document.getElementById('test-key-result'),
           historyDrawer: document.getElementById('history-drawer'),
           historyBackdrop: document.getElementById('history-backdrop'),
           historyList: document.getElementById('history-list'),
@@ -335,8 +343,11 @@
 
         this.dom.exportBtn.onclick = () => this.exportMarkdown();
 
+        this.dom.testKeyBtn.onclick = () => this.testConnection();
+
         document.getElementById('open-settings-btn').onclick = () => {
           this.dom.geminiKeyInput.value = this.state.geminiKey;
+          this.dom.testKeyResult.classList.add('hidden');
           this.dom.settingsModal.classList.remove('hidden');
         };
         document.getElementById('close-settings-btn').onclick = () => {
@@ -535,27 +546,119 @@
         });
       },
 
+      async testConnection() {
+        const key = this.dom.geminiKeyInput.value.trim();
+        if (!key) {
+          this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+          this.dom.testKeyResult.textContent = '❌ 請先貼上 API Key 再點擊測試。';
+          return;
+        }
+        this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
+        this.dom.testKeyResult.textContent = '⏳ 正在測試與 Google Gemini 官方 API 連線中...';
+
+        try {
+          const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${key}`;
+          const res = await fetch(testUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: "Hello" }] }]
+            })
+          });
+
+          if (res.ok) {
+            this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
+            this.dom.testKeyResult.textContent = '✅ 連線成功！Gemini 1.5 Flash 正常運作中，摘要與提問功能可直接使用。';
+          } else {
+            let detail = '';
+            try {
+              const errData = await res.json();
+              detail = errData?.error?.message || '';
+            } catch (_) {}
+
+            this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+            if (res.status === 400) {
+              this.dom.testKeyResult.textContent = '❌ 連線失敗：API Key 無效，請檢查是否複製完整 (應以 AIzaSy 開頭)。';
+            } else if (res.status === 403) {
+              this.dom.testKeyResult.textContent = '❌ 連線失敗：403 地區受限或無權限 (若人在受限國家/地區請開啟 VPN)。';
+            } else if (res.status === 429) {
+              this.dom.testKeyResult.textContent = '❌ 連線失敗：429 請求頻率過高，請稍候再試。';
+            } else {
+              this.dom.testKeyResult.textContent = `❌ 連線失敗 (${res.status})：${detail || res.statusText}`;
+            }
+          }
+        } catch (err) {
+          this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+          this.dom.testKeyResult.textContent = `❌ 連線異常：${err.message}`;
+        }
+      },
+
       async callGemini(prompt) {
         if (!this.state.geminiKey) {
           alert('請先點擊右上角「⚙️」設定您的 Google Gemini API Key！');
           this.dom.settingsModal.classList.remove('hidden');
           throw new Error('未設定 API Key');
         }
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${this.state.geminiKey}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.3 }
-          })
-        });
-        if (!res.ok) {
-          const err = await res.text();
-          throw new Error(`Gemini API 錯誤: ${err}`);
+
+        const modelsToTry = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'];
+        let lastError = null;
+
+        for (const targetModel of modelsToTry) {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${this.state.geminiKey}`;
+          try {
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.3 }
+              })
+            });
+
+            if (res.ok) {
+              const data = await res.json();
+              const candidate = data.candidates?.[0];
+              if (candidate?.content?.parts?.[0]?.text) {
+                return candidate.content.parts[0].text;
+              } else if (candidate?.finishReason) {
+                throw new Error(`內容被安全策略攔截 (${candidate.finishReason})`);
+              }
+            } else {
+              let errMsg = '';
+              try {
+                const errData = await res.json();
+                const reason = errData?.error?.details?.[0]?.reason || '';
+                const msg = errData?.error?.message || '';
+
+                if (res.status === 400 && (reason.includes('API_KEY_INVALID') || msg.includes('API key not valid'))) {
+                  throw new Error('API Key 無效！請確認是否完整複製 Google AI Studio 的金鑰 (以 AIzaSy 開頭)。');
+                } else if (res.status === 403) {
+                  throw new Error('403 存取受限：所在網路或地區可能受 Google 服務限制，請嘗試開啟 VPN。');
+                } else if (res.status === 429) {
+                  throw new Error('429 請求過於頻繁：已達免費額度限制 (每分鐘 15 次)，請稍候 10 秒再試。');
+                } else if (res.status === 404) {
+                  lastError = new Error(`模型 ${targetModel} 不支援`);
+                  continue;
+                } else {
+                  errMsg = `${res.status}: ${msg}`;
+                }
+              } catch (parseErr) {
+                if (parseErr.message.includes('API Key') || parseErr.message.includes('403') || parseErr.message.includes('429')) {
+                  throw parseErr;
+                }
+                errMsg = await res.text();
+              }
+              lastError = new Error(errMsg);
+            }
+          } catch (netErr) {
+            if (netErr.message.includes('API Key') || netErr.message.includes('403') || netErr.message.includes('429')) {
+              throw netErr;
+            }
+            lastError = netErr;
+          }
         }
-        const data = await res.json();
-        return data.candidates[0].content.parts[0].text;
+
+        throw lastError || new Error('Gemini 模型連線失敗，請檢查網路連線或 API Key。');
       },
 
       async generateSummary(isLive) {

@@ -23,7 +23,7 @@ class AppSettings(BaseModel):
     groq_api_key: Optional[str] = None
     
     # Models
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-1.5-flash"
     openai_model: str = "gpt-4o-mini"
     groq_model: str = "llama-3.3-70b-versatile"
     
