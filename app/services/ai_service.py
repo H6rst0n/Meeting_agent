@@ -107,11 +107,12 @@ class AIService:
     @classmethod
     async def _call_groq(cls, prompt: str, system_prompt: str, settings: AppSettings) -> str:
         candidates = [
-            settings.groq_model or "llama-3.1-8b-instant",
-            "llama-3.1-8b-instant",
-            "llama-3.1-70b-versatile",
+            settings.groq_model or "openai/gpt-oss-120b",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.8-27b",
             "llama-3.3-70b-versatile",
-            "mixtral-8x7b-32768"
+            "llama-3.1-8b-instant"
         ]
         url = "https://api.groq.com/openai/v1/chat/completions"
         headers = {

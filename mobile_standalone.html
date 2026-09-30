@@ -236,7 +236,7 @@
         <div>
           <label class="block font-semibold mb-1">AI 服務提供商：</label>
           <select id="provider-select" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 font-medium text-xs focus:outline-none">
-            <option value="groq">Groq (極速 Llama 系列，推薦！免費且絕不卡 429)</option>
+            <option value="groq">Groq (極速高階開源模型，推薦！免費且絕不卡 429)</option>
             <option value="gemini">Google Gemini (長文本支援大)</option>
           </select>
         </div>
@@ -610,7 +610,14 @@
 
           try {
             // 1. 動態向 Groq 查詢該帳號授權的模型清單
-            let preferredModel = 'llama-3.1-8b-instant';
+            const rank = [
+              'openai/gpt-oss-120b',
+              'openai/gpt-oss-20b',
+              'qwen/qwen3.8-27b',
+              'llama-3.3-70b-versatile',
+              'llama-3.1-8b-instant'
+            ];
+            let preferredModel = 'openai/gpt-oss-120b';
             try {
               const mRes = await fetch('https://api.groq.com/openai/v1/models', {
                 headers: { 'Authorization': `Bearer ${key}` }
@@ -618,28 +625,31 @@
               if (mRes.ok) {
                 const mData = await mRes.json();
                 const availableList = (mData.data || []).map(m => m.id);
-                const rank = [
-                  'llama-3.3-70b-versatile',
-                  'llama-3.1-70b-versatile',
-                  'llama-3.1-8b-instant',
-                  'llama3-70b-8192',
-                  'llama3-8b-8192',
-                  'mixtral-8x7b-32768',
-                  'gemma2-9b-it'
-                ];
-                const found = rank.find(r => availableList.includes(r));
+                // 排除語音模型、guard 模型、已退役模型
+                const validChatModels = availableList.filter(id => 
+                  !id.includes('whisper') && 
+                  !id.includes('guard') && 
+                  !id.includes('orpheus') && 
+                  !id.includes('safeguard') &&
+                  !id.includes('mixtral')
+                );
+                const found = rank.find(r => validChatModels.includes(r));
                 if (found) preferredModel = found;
-                else {
-                  const anyChat = availableList.find(id => (id.includes('llama') || id.includes('gemma') || id.includes('mixtral')) && !id.includes('guard') && !id.includes('vision'));
-                  if (anyChat) preferredModel = anyChat;
-                }
+                else if (validChatModels.length > 0) preferredModel = validChatModels[0];
               }
             } catch (queryErr) {
               console.warn('Query models error:', queryErr);
             }
 
-            // 2. 測試候選模型
-            const testCandidates = [preferredModel, 'llama-3.1-8b-instant', 'llama-3.1-70b-versatile', 'llama-3.3-70b-versatile', 'mixtral-8x7b-32768'];
+            // 2. 測試候選模型 (Groq 官方 2026 正式支援推薦之最新開放模型)
+            const testCandidates = [
+              preferredModel,
+              'openai/gpt-oss-120b',
+              'openai/gpt-oss-20b',
+              'qwen/qwen3.8-27b',
+              'llama-3.3-70b-versatile',
+              'llama-3.1-8b-instant'
+            ];
             let successModel = null;
             let lastErr = null;
 
@@ -771,11 +781,12 @@
         }
 
         const candidates = [
-          this.state.groqModel || 'llama-3.1-8b-instant',
-          'llama-3.1-8b-instant',
-          'llama-3.1-70b-versatile',
+          this.state.groqModel || 'openai/gpt-oss-120b',
+          'openai/gpt-oss-120b',
+          'openai/gpt-oss-20b',
+          'qwen/qwen3.8-27b',
           'llama-3.3-70b-versatile',
-          'mixtral-8x7b-32768'
+          'llama-3.1-8b-instant'
         ];
 
         let lastErr = null;
