@@ -298,6 +298,7 @@
         groqKey: localStorage.getItem('meeting_groq_key') || '',
         workingModel: localStorage.getItem('meeting_gemini_model') || 'gemini-1.5-flash',
         groqModel: localStorage.getItem('meeting_groq_model') || '',
+        speechProcessedIndex: 0,
         mediaRecorder: null,
         audioChunks: [],
         audioBlob: null
@@ -322,6 +323,7 @@
           meetingTitle: document.getElementById('meeting-title'),
           sourceLang: document.getElementById('source-lang'),
           outputLang: document.getElementById('output-lang'),
+          transcriptContainer: document.getElementById('transcript-container'),
           transcriptList: document.getElementById('transcript-list'),
           interimBubble: document.getElementById('interim-bubble'),
           liveSummaryContent: document.getElementById('live-summary-content'),
@@ -441,6 +443,7 @@
         this.dom.meetingTitle.value = title;
         this.dom.timerDisplay.textContent = '00:00:00';
         this.state.timerSec = 0;
+        this.state.speechProcessedIndex = 0;
         this.dom.transcriptList.innerHTML = '<div class="py-12 text-center text-slate-400 text-xs">手機端獨立收音與轉錄。<br>點擊上方大麥克風按鈕開始。</div>';
         this.dom.liveSummaryContent.innerHTML = '<p class="text-slate-400 italic">演講進行中隨時點擊「更新快訊」，AI 自動條列目前最新要點。</p>';
         this.dom.finalSummaryContent.innerHTML = '<p class="text-slate-400 italic">演講結束後點擊上方按鈕，自動歸納核心主旨、關鍵論點與行動項目。</p>';
@@ -458,16 +461,29 @@
         this.recognition.interimResults = true;
         this.recognition.lang = this.dom.sourceLang.value;
 
+        this.recognition.onstart = () => {
+          this.state.speechProcessedIndex = 0;
+        };
+
         this.recognition.onresult = (e) => {
           let interim = '';
-          for (let i = e.resultIndex; i < e.results.length; ++i) {
+          // 關鍵修復：Android Chrome 與 Safari 的 event.resultIndex 常停留在 0
+          // 導致每次有新話語時，從第 0 句重頭 append。
+          // 我們使用自維護的 speechProcessedIndex 確保每個 isFinal 句子只被收錄一次。
+          const startIdx = Math.max(e.resultIndex || 0, this.state.speechProcessedIndex || 0);
+
+          for (let i = startIdx; i < e.results.length; ++i) {
             if (e.results[i].isFinal) {
               const text = e.results[i][0].transcript.trim();
-              if (text) this.appendSegment(text);
+              if (text) {
+                this.appendSegment(text);
+              }
+              this.state.speechProcessedIndex = i + 1;
             } else {
               interim += e.results[i][0].transcript;
             }
           }
+
           if (interim) {
             this.dom.interimBubble.classList.remove('hidden');
             this.dom.interimBubble.textContent = interim;
@@ -476,18 +492,79 @@
           }
         };
 
+        this.recognition.onerror = (e) => {
+          console.warn('SpeechRecognition status:', e.error);
+        };
+
         this.recognition.onend = () => {
           if (this.state.recordingState === 'recording') {
-            try { this.recognition.start(); } catch (_) {}
+            try { 
+              this.recognition.start(); 
+            } catch (_) {}
           }
         };
       },
 
       appendSegment(text) {
+        text = text.trim();
+        if (!text) return;
         this.dom.interimBubble.classList.add('hidden');
+
+        const cleanText = (str) => (str || '').replace(/[\s，。！？,.!?、~～:：;；]/g, '').toLowerCase();
+        const clean = cleanText(text);
+        if (!clean) return;
+
+        const transcripts = this.state.session.transcripts;
+        const lastSeg = transcripts.length > 0 ? transcripts[transcripts.length - 1] : null;
+
+        if (lastSeg) {
+          const lastClean = cleanText(lastSeg.text);
+
+          // 1. 完全相同句子去重
+          if (clean === lastClean) {
+            return;
+          }
+
+          // 2. 行動端「半句累積覆蓋」修復：
+          // 例如上一句為 "大家好"，新一句為 "大家好，今天很高興來到這裡"
+          // 此時直接將上一句更新為完整句子，避免同句話拆成兩段重複出現
+          if (clean.startsWith(lastClean) && clean.length > lastClean.length) {
+            lastSeg.text = text;
+            const lastEl = this.dom.transcriptList.lastElementChild;
+            if (lastEl) {
+              const p = lastEl.querySelector('p');
+              if (p) p.textContent = text;
+            }
+            this.saveSession();
+            return;
+          }
+
+          // 3. 若新句子是上一句的殘缺子字串，直接捨棄
+          if (lastClean.startsWith(clean)) {
+            return;
+          }
+
+          // 4. 重疊字首去重：
+          // 若上一句句尾與新一句句首重疊（例如前句末「很高興認識大家」，後句初「認識大家今天我們...」）
+          for (let len = Math.min(lastSeg.text.length, text.length, 12); len >= 3; len--) {
+            const suffix = lastSeg.text.slice(-len);
+            if (text.startsWith(suffix)) {
+              text = text.slice(len).trim();
+              if (!text) return;
+              break;
+            }
+          }
+        }
+
+        // 5. 檢查最近 3 句是否有內容完全重複（防止語音重啟時緩衝區重放）
+        const isRecentDup = transcripts.slice(-3).some(s => cleanText(s.text) === clean);
+        if (isRecentDup) {
+          return;
+        }
+
         const ts = this.formatTime(this.state.timerSec);
         const seg = { timestamp: ts, text: text };
-        this.state.session.transcripts.push(seg);
+        transcripts.push(seg);
 
         const el = document.createElement('div');
         el.className = 'p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm text-xs';
@@ -499,7 +576,10 @@
           <p class="text-slate-800 dark:text-slate-200 leading-relaxed">${text}</p>
         `;
         this.dom.transcriptList.appendChild(el);
-        this.dom.segmentCount.textContent = `${this.state.session.transcripts.length} 段話語`;
+        if (this.dom.transcriptContainer) {
+          this.dom.transcriptContainer.scrollTop = this.dom.transcriptContainer.scrollHeight;
+        }
+        this.dom.segmentCount.textContent = `${transcripts.length} 段話語`;
         this.saveSession();
       },
 
@@ -509,6 +589,7 @@
           if ('wakeLock' in navigator) {
             try { this.wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
           }
+          this.state.speechProcessedIndex = 0;
           this.recognition.lang = this.dom.sourceLang.value;
           this.recognition.start();
           this.startTimer();
