@@ -321,7 +321,7 @@
         provider: localStorage.getItem('meeting_provider') || 'groq',
         geminiKey: localStorage.getItem('meeting_gemini_key') || '',
         groqKey: localStorage.getItem('meeting_groq_key') || '',
-        workingModel: localStorage.getItem('meeting_gemini_model') || 'gemini-1.5-flash',
+        workingModel: localStorage.getItem('meeting_gemini_model') || 'gemini-2.5-flash',
         groqModel: localStorage.getItem('meeting_groq_model') || '',
         speechProcessedIndex: 0,
         mediaRecorder: null,
@@ -807,7 +807,7 @@
         });
 
         const mimeType = file.type || 'audio/mp3';
-        const model = this.state.workingModel || 'gemini-1.5-flash';
+        const model = this.state.workingModel || 'gemini-2.5-flash';
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(this.state.geminiKey)}`;
 
         const prompt = `請將這份會議錄音檔精確轉錄為時間戳記逐字稿，格式為每行以 [MM:SS] 開頭，接講者的發言內容。例如：\n[00:00] 大家好，歡迎來到今天的會議。\n[00:15] 今天我們要討論的主題是...`;
@@ -1061,13 +1061,65 @@
           return;
         }
         this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
-        this.dom.testKeyResult.innerHTML = '⏳ 正在測試與 Google Gemini 官方多個模型連線中...';
+        this.dom.testKeyResult.innerHTML = '⏳ 正在向 Google 查詢專案支援模型清單並驗證連線...';
 
-        const testModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash-8b'];
+        let availableModels = [];
+        let queryErr = null;
+
+        // 1. 動態向 Google AI Studio 查詢該金鑰專案實際支援的模型清單
+        try {
+          const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {
+            headers: { 'x-goog-api-key': key }
+          });
+          if (listRes.ok) {
+            const listData = await listRes.json();
+            if (Array.isArray(listData.models)) {
+              availableModels = listData.models
+                .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+                .map(m => m.name.replace(/^models\//, ''));
+            }
+          } else {
+            const errData = await listRes.json().catch(() => ({}));
+            queryErr = { status: listRes.status, message: errData?.error?.message || listRes.statusText };
+          }
+        } catch (e) {
+          queryErr = { status: 0, message: e.message };
+        }
+
+        // 2. 依序排序最推薦的最新模型 (gemini-2.5-flash, gemini-3.8-flash, etc.)
+        const rank = [
+          'gemini-2.5-flash',
+          'gemini-3.8-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-2.5-pro',
+          'gemini-2.0-flash',
+          'gemini-2.0-flash-001',
+          'gemini-1.5-flash',
+          'gemini-1.5-flash-latest',
+          'gemini-1.5-pro'
+        ];
+
+        let testCandidates = [];
+        if (availableModels.length > 0) {
+          const matchedRank = rank.filter(r => availableModels.includes(r));
+          const otherFlash = availableModels.filter(m => m.includes('flash') && !matchedRank.includes(m));
+          const rest = availableModels.filter(m => !matchedRank.includes(m) && !otherFlash.includes(m));
+          testCandidates = [...matchedRank, ...otherFlash, ...rest];
+        } else {
+          testCandidates = [
+            'gemini-2.5-flash',
+            'gemini-3.8-flash',
+            'gemini-2.5-flash-lite',
+            'gemini-2.5-pro',
+            'gemini-2.0-flash',
+            'gemini-1.5-flash'
+          ];
+        }
+
         let successModel = null;
-        let lastErr = null;
+        let lastErr = queryErr || null;
 
-        for (const m of testModels) {
+        for (const m of testCandidates) {
           try {
             const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`;
             const res = await fetch(testUrl, {
@@ -1087,6 +1139,9 @@
             } else {
               const errData = await res.json().catch(() => ({}));
               lastErr = { status: res.status, message: errData?.error?.message || res.statusText };
+              if (res.status === 401 || res.status === 429) {
+                break;
+              }
             }
           } catch (e) {
             lastErr = { status: 0, message: e.message };
@@ -1097,7 +1152,8 @@
           this.state.workingModel = successModel;
           localStorage.setItem('meeting_gemini_model', successModel);
           this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
-          this.dom.testKeyResult.innerHTML = `✅ 連線成功！已自動選用可用模型 [<b>${successModel}</b>]，摘要與提問功能完全正常！`;
+          const countInfo = availableModels.length > 0 ? `（專案授權共 ${availableModels.length} 個可用模型）` : '';
+          this.dom.testKeyResult.innerHTML = `✅ 連線成功！Google 帳號驗證通過，已自動選配最新適配模型 [<b>${successModel}</b>]${countInfo}，重點摘要與提問功能完全正常！`;
         } else {
           this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block leading-relaxed';
           if (lastErr && (lastErr.status === 429 || lastErr.status === 401)) {
@@ -1186,14 +1242,17 @@
         }
 
         const modelsToTry = [
-          this.state.workingModel || 'gemini-1.5-flash',
+          this.state.workingModel,
+          'gemini-2.5-flash',
+          'gemini-3.8-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-2.5-pro',
           'gemini-2.0-flash',
-          'gemini-1.5-flash-8b',
-          'gemini-1.5-pro'
-        ];
+          'gemini-1.5-flash'
+        ].filter(Boolean);
         let lastError = null;
 
-        for (const targetModel of modelsToTry) {
+        for (const targetModel of [...new Set(modelsToTry)]) {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${encodeURIComponent(this.state.geminiKey)}`;
           try {
             const res = await fetch(url, {
