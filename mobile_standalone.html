@@ -652,10 +652,13 @@
 
         for (const m of testModels) {
           try {
-            const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${key}`;
+            const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`;
             const res = await fetch(testUrl, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 
+                'Content-Type': 'application/json',
+                'x-goog-api-key': key
+              },
               body: JSON.stringify({
                 contents: [{ parts: [{ text: "ping" }] }]
               })
@@ -680,14 +683,19 @@
           this.dom.testKeyResult.innerHTML = `✅ 連線成功！已自動選用可用模型 [<b>${successModel}</b>]，摘要與提問功能完全正常！`;
         } else {
           this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block leading-relaxed';
-          if (lastErr && lastErr.status === 429) {
+          if (lastErr && (lastErr.status === 429 || lastErr.status === 401)) {
+            const is401 = lastErr.status === 401;
             this.dom.testKeyResult.innerHTML = `
-              ❌ <b>429 額度為 0 或超限</b>（${lastErr.message}）<br><br>
+              ❌ <b>${is401 ? '401 金鑰無效或處於已停用 (Disabled) 狀態' : '429 額度為 0 或超限'}</b><br><br>
               📌 <b>為什麼會這樣？</b><br>
-              這代表此 API Key 所在的 Google Cloud 專案未被分配免費配額（常見於舊 GCP 專案、或受管理的企業/學校帳號）。<br><br>
+              ${is401 
+                ? '此金鑰在 Google 系統中處於【Disabled (已停用)】狀態，Google 的認證閘道因此拒絕了這把金鑰。這通常是因為金鑰建立在非正常的 Google Cloud 專案或受限制的帳號。' 
+                : '此金鑰所在的專案未被分配免費額度（常見於舊 GCP 專案或機構帳號）。'}<br><br>
               💡 <b>一秒解決方案（二選一）：</b><br>
-              1. <b>重領 Gemini Key</b>：登入 <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline font-bold text-indigo-600">Google AI Studio</a>，使用個人 <b>@gmail.com</b> 帳號，點擊【<b>Create API key in a new project</b>（於新專案建立）】即可取得完整 1500 次/天額度！<br>
-              2. <b>改用 Groq（免等待、免綁卡）</b>：上方切換為【Groq】，至 <a href="https://console.groq.com/keys" target="_blank" class="underline font-bold text-indigo-600">console.groq.com</a> 領取免費金鑰，完全不會有 429 限制！
+              1. <b>到 Google AI Studio 重領（真正有效的金鑰）</b>：<br>
+                 請打開 <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline font-bold text-indigo-600 dark:text-indigo-400">Google AI Studio (點此)</a>，右上角確認使用個人 <b>@gmail.com</b> 帳號，點擊【<b>Create API key in a new project</b>（於新專案建立）】。<br><br>
+              2. <b>改用 Groq（免綁卡、免 Google Cloud 專案限制，速度更快！）</b>：<br>
+                 上方選單切換為【<b>Groq</b>】，至 <a href="https://console.groq.com/keys" target="_blank" class="underline font-bold text-indigo-600 dark:text-indigo-400">console.groq.com</a> 用 Google 帳號 5 秒登入領取免費金鑰，完全不會有 401/429 困擾！
             `;
           } else if (lastErr && lastErr.status === 400) {
             this.dom.testKeyResult.innerHTML = `❌ <b>API Key 無效</b>：請確認是否完整複製 Google AI Studio 金鑰（通常以 <code>AIzaSy</code> 開頭）。`;
@@ -747,11 +755,14 @@
         let lastError = null;
 
         for (const targetModel of modelsToTry) {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${this.state.geminiKey}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${encodeURIComponent(this.state.geminiKey)}`;
           try {
             const res = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 
+                'Content-Type': 'application/json',
+                'x-goog-api-key': this.state.geminiKey
+              },
               body: JSON.stringify({
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: { temperature: 0.3 }
