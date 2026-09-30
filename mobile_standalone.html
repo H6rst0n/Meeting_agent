@@ -234,18 +234,35 @@
       </p>
       <div class="space-y-3 text-xs">
         <div>
+          <label class="block font-semibold mb-1">AI 服務提供商：</label>
+          <select id="provider-select" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 font-medium text-xs focus:outline-none">
+            <option value="gemini">Google Gemini (長文本支援大)</option>
+            <option value="groq">Groq (極速 Llama 3.3，免費且絕不卡 429)</option>
+          </select>
+        </div>
+
+        <div id="gemini-input-group">
           <label class="block font-semibold mb-1">Google Gemini API Key：</label>
           <input type="password" id="gemini-key-input" placeholder="貼上 AIzaSy... 金鑰" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 font-mono text-xs focus:outline-none">
           <p class="text-[10px] text-indigo-600 dark:text-indigo-400 mt-1">
-            <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline">點此至 Google AI Studio 免費申請 API Key</a>
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline">至 Google AI Studio 申請 (請選 Create in new project)</a>
           </p>
         </div>
+
+        <div id="groq-input-group" class="hidden">
+          <label class="block font-semibold mb-1">Groq API Key：</label>
+          <input type="password" id="groq-key-input" placeholder="貼上 gsk_... 金鑰" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 font-mono text-xs focus:outline-none">
+          <p class="text-[10px] text-indigo-600 dark:text-indigo-400 mt-1">
+            <a href="https://console.groq.com/keys" target="_blank" class="underline">至 Groq Console 免費申請 (Google 帳號 5 秒登入)</a>
+          </p>
+        </div>
+
         <div class="flex items-center gap-2">
           <button id="test-key-btn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors">
             🧪 測試連線
           </button>
         </div>
-        <div id="test-key-result" class="hidden p-2 rounded-lg text-[11px]"></div>
+        <div id="test-key-result" class="hidden p-2.5 rounded-lg text-[11px] leading-relaxed"></div>
       </div>
       <div class="mt-4 flex justify-end gap-2">
         <button id="save-settings-btn" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow transition-colors">
@@ -276,7 +293,10 @@
         timerSec: 0,
         timerId: null,
         session: null,
+        provider: localStorage.getItem('meeting_provider') || 'gemini',
         geminiKey: localStorage.getItem('meeting_gemini_key') || '',
+        groqKey: localStorage.getItem('meeting_groq_key') || '',
+        workingModel: localStorage.getItem('meeting_gemini_model') || 'gemini-1.5-flash',
         mediaRecorder: null,
         audioChunks: [],
         audioBlob: null
@@ -311,7 +331,11 @@
           tabBtns: document.querySelectorAll('.tab-btn'),
           tabPanes: document.querySelectorAll('.tab-pane'),
           settingsModal: document.getElementById('settings-modal'),
+          providerSelect: document.getElementById('provider-select'),
+          geminiGroup: document.getElementById('gemini-input-group'),
+          groqGroup: document.getElementById('groq-input-group'),
           geminiKeyInput: document.getElementById('gemini-key-input'),
+          groqKeyInput: document.getElementById('groq-key-input'),
           testKeyBtn: document.getElementById('test-key-btn'),
           testKeyResult: document.getElementById('test-key-result'),
           historyDrawer: document.getElementById('history-drawer'),
@@ -343,10 +367,31 @@
 
         this.dom.exportBtn.onclick = () => this.exportMarkdown();
 
+        this.dom.providerSelect.onchange = () => {
+          const p = this.dom.providerSelect.value;
+          if (p === 'gemini') {
+            this.dom.geminiGroup.classList.remove('hidden');
+            this.dom.groqGroup.classList.add('hidden');
+          } else {
+            this.dom.geminiGroup.classList.add('hidden');
+            this.dom.groqGroup.classList.remove('hidden');
+          }
+          this.dom.testKeyResult.classList.add('hidden');
+        };
+
         this.dom.testKeyBtn.onclick = () => this.testConnection();
 
         document.getElementById('open-settings-btn').onclick = () => {
+          this.dom.providerSelect.value = this.state.provider;
           this.dom.geminiKeyInput.value = this.state.geminiKey;
+          this.dom.groqKeyInput.value = this.state.groqKey;
+          if (this.state.provider === 'gemini') {
+            this.dom.geminiGroup.classList.remove('hidden');
+            this.dom.groqGroup.classList.add('hidden');
+          } else {
+            this.dom.geminiGroup.classList.add('hidden');
+            this.dom.groqGroup.classList.remove('hidden');
+          }
           this.dom.testKeyResult.classList.add('hidden');
           this.dom.settingsModal.classList.remove('hidden');
         };
@@ -354,8 +399,12 @@
           this.dom.settingsModal.classList.add('hidden');
         };
         document.getElementById('save-settings-btn').onclick = () => {
+          this.state.provider = this.dom.providerSelect.value;
           this.state.geminiKey = this.dom.geminiKeyInput.value.trim();
+          this.state.groqKey = this.dom.groqKeyInput.value.trim();
+          localStorage.setItem('meeting_provider', this.state.provider);
           localStorage.setItem('meeting_gemini_key', this.state.geminiKey);
+          localStorage.setItem('meeting_groq_key', this.state.groqKey);
           this.dom.settingsModal.classList.add('hidden');
           alert('設定已儲存！');
         };
@@ -547,50 +596,139 @@
       },
 
       async testConnection() {
-        const key = this.dom.geminiKeyInput.value.trim();
-        if (!key) {
-          this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
-          this.dom.testKeyResult.textContent = '❌ 請先貼上 API Key 再點擊測試。';
+        const provider = this.dom.providerSelect.value;
+        if (provider === 'groq') {
+          const key = this.dom.groqKeyInput.value.trim();
+          if (!key) {
+            this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+            this.dom.testKeyResult.innerHTML = '❌ 請先貼上 Groq API Key 再點擊測試。';
+            return;
+          }
+          this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
+          this.dom.testKeyResult.innerHTML = '⏳ 正在測試與 Groq 官方 API 連線中...';
+
+          try {
+            const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${key}`
+              },
+              body: JSON.stringify({
+                model: 'llama-3.3-70b-versatile',
+                messages: [{ role: 'user', content: 'Hi' }],
+                max_tokens: 10
+              })
+            });
+
+            if (res.ok) {
+              this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
+              this.dom.testKeyResult.innerHTML = '✅ 連線成功！Groq Llama 3.3 正常運作中，摘要與提問功能完全正常！';
+            } else {
+              const err = await res.json().catch(() => ({}));
+              this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+              this.dom.testKeyResult.innerHTML = `❌ 連線失敗 (${res.status})：${err.error?.message || res.statusText}`;
+            }
+          } catch (e) {
+            this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+            this.dom.testKeyResult.innerHTML = `❌ 連線異常：${e.message}`;
+          }
           return;
         }
-        this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
-        this.dom.testKeyResult.textContent = '⏳ 正在測試與 Google Gemini 官方 API 連線中...';
 
-        try {
-          const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${key}`;
-          const res = await fetch(testUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: "Hello" }] }]
-            })
-          });
-
-          if (res.ok) {
-            this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
-            this.dom.testKeyResult.textContent = '✅ 連線成功！Gemini 1.5 Flash 正常運作中，摘要與提問功能可直接使用。';
-          } else {
-            let detail = '';
-            try {
-              const errData = await res.json();
-              detail = errData?.error?.message || '';
-            } catch (_) {}
-
-            this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
-            if (res.status === 400) {
-              this.dom.testKeyResult.textContent = '❌ 連線失敗：API Key 無效，請檢查是否複製完整 (應以 AIzaSy 開頭)。';
-            } else if (res.status === 403) {
-              this.dom.testKeyResult.textContent = '❌ 連線失敗：403 地區受限或無權限 (若人在受限國家/地區請開啟 VPN)。';
-            } else if (res.status === 429) {
-              this.dom.testKeyResult.textContent = '❌ 連線失敗：429 請求頻率過高，請稍候再試。';
-            } else {
-              this.dom.testKeyResult.textContent = `❌ 連線失敗 (${res.status})：${detail || res.statusText}`;
-            }
-          }
-        } catch (err) {
-          this.dom.testKeyResult.className = 'p-2 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
-          this.dom.testKeyResult.textContent = `❌ 連線異常：${err.message}`;
+        // Gemini connection test
+        const key = this.dom.geminiKeyInput.value.trim();
+        if (!key) {
+          this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
+          this.dom.testKeyResult.innerHTML = '❌ 請先貼上 Gemini API Key 再點擊測試。';
+          return;
         }
+        this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
+        this.dom.testKeyResult.innerHTML = '⏳ 正在測試與 Google Gemini 官方多個模型連線中...';
+
+        const testModels = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash-8b'];
+        let successModel = null;
+        let lastErr = null;
+
+        for (const m of testModels) {
+          try {
+            const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${key}`;
+            const res = await fetch(testUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: "ping" }] }]
+              })
+            });
+
+            if (res.ok) {
+              successModel = m;
+              break;
+            } else {
+              const errData = await res.json().catch(() => ({}));
+              lastErr = { status: res.status, message: errData?.error?.message || res.statusText };
+            }
+          } catch (e) {
+            lastErr = { status: 0, message: e.message };
+          }
+        }
+
+        if (successModel) {
+          this.state.workingModel = successModel;
+          localStorage.setItem('meeting_gemini_model', successModel);
+          this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
+          this.dom.testKeyResult.innerHTML = `✅ 連線成功！已自動選用可用模型 [<b>${successModel}</b>]，摘要與提問功能完全正常！`;
+        } else {
+          this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block leading-relaxed';
+          if (lastErr && lastErr.status === 429) {
+            this.dom.testKeyResult.innerHTML = `
+              ❌ <b>429 額度為 0 或超限</b>（${lastErr.message}）<br><br>
+              📌 <b>為什麼會這樣？</b><br>
+              這代表此 API Key 所在的 Google Cloud 專案未被分配免費配額（常見於舊 GCP 專案、或受管理的企業/學校帳號）。<br><br>
+              💡 <b>一秒解決方案（二選一）：</b><br>
+              1. <b>重領 Gemini Key</b>：登入 <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline font-bold text-indigo-600">Google AI Studio</a>，使用個人 <b>@gmail.com</b> 帳號，點擊【<b>Create API key in a new project</b>（於新專案建立）】即可取得完整 1500 次/天額度！<br>
+              2. <b>改用 Groq（免等待、免綁卡）</b>：上方切換為【Groq】，至 <a href="https://console.groq.com/keys" target="_blank" class="underline font-bold text-indigo-600">console.groq.com</a> 領取免費金鑰，完全不會有 429 限制！
+            `;
+          } else if (lastErr && lastErr.status === 400) {
+            this.dom.testKeyResult.innerHTML = `❌ <b>API Key 無效</b>：請確認是否完整複製 Google AI Studio 金鑰（通常以 <code>AIzaSy</code> 開頭）。`;
+          } else {
+            this.dom.testKeyResult.innerHTML = `❌ 連線失敗 (${lastErr?.status || 0})：${lastErr?.message || '未知錯誤'}`;
+          }
+        }
+      },
+
+      async callAI(prompt) {
+        const provider = this.state.provider || 'gemini';
+        if (provider === 'groq') {
+          return this.callGroq(prompt);
+        }
+        return this.callGemini(prompt);
+      },
+
+      async callGroq(prompt) {
+        if (!this.state.groqKey) {
+          alert('請先點擊右上角「⚙️」設定您的 Groq API Key！');
+          this.dom.settingsModal.classList.remove('hidden');
+          throw new Error('未設定 Groq API Key');
+        }
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${this.state.groqKey}`
+          },
+          body: JSON.stringify({
+            model: 'llama-3.3-70b-versatile',
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.3
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(`Groq API 錯誤 (${res.status}): ${err.error?.message || res.statusText}`);
+        }
+        const data = await res.json();
+        return data.choices[0].message.content;
       },
 
       async callGemini(prompt) {
@@ -600,7 +738,12 @@
           throw new Error('未設定 API Key');
         }
 
-        const modelsToTry = ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro'];
+        const modelsToTry = [
+          this.state.workingModel || 'gemini-1.5-flash',
+          'gemini-2.0-flash',
+          'gemini-1.5-flash-8b',
+          'gemini-1.5-pro'
+        ];
         let lastError = null;
 
         for (const targetModel of modelsToTry) {
@@ -619,41 +762,21 @@
               const data = await res.json();
               const candidate = data.candidates?.[0];
               if (candidate?.content?.parts?.[0]?.text) {
+                this.state.workingModel = targetModel;
                 return candidate.content.parts[0].text;
               } else if (candidate?.finishReason) {
                 throw new Error(`內容被安全策略攔截 (${candidate.finishReason})`);
               }
             } else {
-              let errMsg = '';
-              try {
-                const errData = await res.json();
-                const reason = errData?.error?.details?.[0]?.reason || '';
-                const msg = errData?.error?.message || '';
-
-                if (res.status === 400 && (reason.includes('API_KEY_INVALID') || msg.includes('API key not valid'))) {
-                  throw new Error('API Key 無效！請確認是否完整複製 Google AI Studio 的金鑰 (以 AIzaSy 開頭)。');
-                } else if (res.status === 403) {
-                  throw new Error('403 存取受限：所在網路或地區可能受 Google 服務限制，請嘗試開啟 VPN。');
-                } else if (res.status === 429) {
-                  throw new Error('429 請求過於頻繁：已達免費額度限制 (每分鐘 15 次)，請稍候 10 秒再試。');
-                } else if (res.status === 404) {
-                  lastError = new Error(`模型 ${targetModel} 不支援`);
-                  continue;
-                } else {
-                  errMsg = `${res.status}: ${msg}`;
-                }
-              } catch (parseErr) {
-                if (parseErr.message.includes('API Key') || parseErr.message.includes('403') || parseErr.message.includes('429')) {
-                  throw parseErr;
-                }
-                errMsg = await res.text();
+              const errData = await res.json().catch(() => ({}));
+              const msg = errData?.error?.message || '';
+              if (res.status === 404 || res.status === 429) {
+                lastError = new Error(`模型 ${targetModel} 回應 ${res.status}: ${msg}`);
+                continue;
               }
-              lastError = new Error(errMsg);
+              throw new Error(`${res.status}: ${msg}`);
             }
           } catch (netErr) {
-            if (netErr.message.includes('API Key') || netErr.message.includes('403') || netErr.message.includes('429')) {
-              throw netErr;
-            }
             lastError = netErr;
           }
         }
@@ -674,7 +797,7 @@
           : `請將以下研討會逐字稿整理為專業的會議報告，包含【📌 會議核心主旨】、【🔑 關鍵重點論據】與【📋 結論與行動項目】，格式為清晰 Markdown，使用 ${outLang} 輸出：\n\n${text}`;
 
         try {
-          const res = await this.callGemini(prompt);
+          const res = await this.callAI(prompt);
           container.innerHTML = `<div class="markdown-body">${window.marked.parse(res)}</div>`;
           if (isLive) this.state.session.liveSummary = res;
           else this.state.session.finalSummary = res;
@@ -697,7 +820,7 @@
 請嚴格輸出 JSON Array 格式：[{"category": "技術深探", "question": "問題內容", "target_lang_question": "外語翻譯提問", "context": "背景"}]\n\n逐字稿：\n${text}`;
 
         try {
-          const raw = await this.callGemini(prompt);
+          const raw = await this.callAI(prompt);
           const clean = raw.replace(/```json/g, '').replace(/```/g, '').trim();
           const items = JSON.parse(clean);
           this.dom.qaList.innerHTML = '';
