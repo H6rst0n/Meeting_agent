@@ -236,8 +236,8 @@
         <div>
           <label class="block font-semibold mb-1">AI 服務提供商：</label>
           <select id="provider-select" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 font-medium text-xs focus:outline-none">
+            <option value="groq">Groq (極速 Llama 系列，推薦！免費且絕不卡 429)</option>
             <option value="gemini">Google Gemini (長文本支援大)</option>
-            <option value="groq">Groq (極速 Llama 3.3，免費且絕不卡 429)</option>
           </select>
         </div>
 
@@ -293,10 +293,11 @@
         timerSec: 0,
         timerId: null,
         session: null,
-        provider: localStorage.getItem('meeting_provider') || 'gemini',
+        provider: localStorage.getItem('meeting_provider') || 'groq',
         geminiKey: localStorage.getItem('meeting_gemini_key') || '',
         groqKey: localStorage.getItem('meeting_groq_key') || '',
         workingModel: localStorage.getItem('meeting_gemini_model') || 'gemini-1.5-flash',
+        groqModel: localStorage.getItem('meeting_groq_model') || '',
         mediaRecorder: null,
         audioChunks: [],
         audioBlob: null
@@ -605,29 +606,78 @@
             return;
           }
           this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
-          this.dom.testKeyResult.innerHTML = '⏳ 正在測試與 Groq 官方 API 連線中...';
+          this.dom.testKeyResult.innerHTML = '⏳ 正在查詢 Groq 帳號授權模型並測試連線...';
 
           try {
-            const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${key}`
-              },
-              body: JSON.stringify({
-                model: 'llama-3.3-70b-versatile',
-                messages: [{ role: 'user', content: 'Hi' }],
-                max_tokens: 10
-              })
-            });
+            // 1. 動態向 Groq 查詢該帳號授權的模型清單
+            let preferredModel = 'llama-3.1-8b-instant';
+            try {
+              const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+                headers: { 'Authorization': `Bearer ${key}` }
+              });
+              if (mRes.ok) {
+                const mData = await mRes.json();
+                const availableList = (mData.data || []).map(m => m.id);
+                const rank = [
+                  'llama-3.3-70b-versatile',
+                  'llama-3.1-70b-versatile',
+                  'llama-3.1-8b-instant',
+                  'llama3-70b-8192',
+                  'llama3-8b-8192',
+                  'mixtral-8x7b-32768',
+                  'gemma2-9b-it'
+                ];
+                const found = rank.find(r => availableList.includes(r));
+                if (found) preferredModel = found;
+                else {
+                  const anyChat = availableList.find(id => (id.includes('llama') || id.includes('gemma') || id.includes('mixtral')) && !id.includes('guard') && !id.includes('vision'));
+                  if (anyChat) preferredModel = anyChat;
+                }
+              }
+            } catch (queryErr) {
+              console.warn('Query models error:', queryErr);
+            }
 
-            if (res.ok) {
+            // 2. 測試候選模型
+            const testCandidates = [preferredModel, 'llama-3.1-8b-instant', 'llama-3.1-70b-versatile', 'llama-3.3-70b-versatile', 'mixtral-8x7b-32768'];
+            let successModel = null;
+            let lastErr = null;
+
+            for (const cand of [...new Set(testCandidates)]) {
+              try {
+                const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${key}`
+                  },
+                  body: JSON.stringify({
+                    model: cand,
+                    messages: [{ role: 'user', content: 'Hi' }],
+                    max_tokens: 10
+                  })
+                });
+
+                if (res.ok) {
+                  successModel = cand;
+                  break;
+                } else {
+                  const errJson = await res.json().catch(() => ({}));
+                  lastErr = { status: res.status, message: errJson.error?.message || res.statusText };
+                }
+              } catch (e) {
+                lastErr = { status: 0, message: e.message };
+              }
+            }
+
+            if (successModel) {
+              this.state.groqModel = successModel;
+              localStorage.setItem('meeting_groq_model', successModel);
               this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
-              this.dom.testKeyResult.innerHTML = '✅ 連線成功！Groq Llama 3.3 正常運作中，摘要與提問功能完全正常！';
+              this.dom.testKeyResult.innerHTML = `✅ 連線成功！Groq 帳號驗證通過，已自動選用適配模型 [<b>${successModel}</b>]，摘要與提問功能完全正常！`;
             } else {
-              const err = await res.json().catch(() => ({}));
               this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
-              this.dom.testKeyResult.innerHTML = `❌ 連線失敗 (${res.status})：${err.error?.message || res.statusText}`;
+              this.dom.testKeyResult.innerHTML = `❌ 連線失敗 (${lastErr?.status || 0})：${lastErr?.message || '未知錯誤'}`;
             }
           } catch (e) {
             this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block';
@@ -719,24 +769,45 @@
           this.dom.settingsModal.classList.remove('hidden');
           throw new Error('未設定 Groq API Key');
         }
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${this.state.groqKey}`
-          },
-          body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
-            messages: [{ role: 'user', content: prompt }],
-            temperature: 0.3
-          })
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(`Groq API 錯誤 (${res.status}): ${err.error?.message || res.statusText}`);
+
+        const candidates = [
+          this.state.groqModel || 'llama-3.1-8b-instant',
+          'llama-3.1-8b-instant',
+          'llama-3.1-70b-versatile',
+          'llama-3.3-70b-versatile',
+          'mixtral-8x7b-32768'
+        ];
+
+        let lastErr = null;
+        for (const model of [...new Set(candidates)]) {
+          try {
+            const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${this.state.groqKey}`
+              },
+              body: JSON.stringify({
+                model: model,
+                messages: [{ role: 'user', content: prompt }],
+                temperature: 0.3
+              })
+            });
+
+            if (res.ok) {
+              this.state.groqModel = model;
+              localStorage.setItem('meeting_groq_model', model);
+              const data = await res.json();
+              return data.choices[0].message.content;
+            } else {
+              const err = await res.json().catch(() => ({}));
+              lastErr = new Error(`Groq API (${model}): ${err.error?.message || res.statusText}`);
+            }
+          } catch (e) {
+            lastErr = e;
+          }
         }
-        const data = await res.json();
-        return data.choices[0].message.content;
+        throw lastErr || new Error('所有 Groq 模型連線皆失敗');
       },
 
       async callGemini(prompt) {

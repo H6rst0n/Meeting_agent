@@ -106,7 +106,13 @@ class AIService:
 
     @classmethod
     async def _call_groq(cls, prompt: str, system_prompt: str, settings: AppSettings) -> str:
-        model = settings.groq_model or "llama-3.3-70b-versatile"
+        candidates = [
+            settings.groq_model or "llama-3.1-8b-instant",
+            "llama-3.1-8b-instant",
+            "llama-3.1-70b-versatile",
+            "llama-3.3-70b-versatile",
+            "mixtral-8x7b-32768"
+        ]
         url = "https://api.groq.com/openai/v1/chat/completions"
         headers = {
             "Authorization": f"Bearer {settings.groq_api_key}",
@@ -117,18 +123,22 @@ class AIService:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
         
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": 0.3
-        }
-        
+        last_err = None
         async with httpx.AsyncClient(timeout=60.0) as client:
-            res = await client.post(url, headers=headers, json=payload)
-            if res.status_code != 200:
-                raise ValueError(f"Groq API Error {res.status_code}: {res.text}")
-            data = res.json()
-            return data["choices"][0]["message"]["content"].strip()
+            for model in dict.fromkeys(candidates):
+                payload = {
+                    "model": model,
+                    "messages": messages,
+                    "temperature": 0.3
+                }
+                res = await client.post(url, headers=headers, json=payload)
+                if res.status_code == 200:
+                    data = res.json()
+                    return data["choices"][0]["message"]["content"].strip()
+                last_err = f"Groq API Error ({model}) {res.status_code}: {res.text}"
+                if res.status_code not in (404, 400):
+                    break
+        raise ValueError(last_err or "Groq API call failed")
 
     @classmethod
     def _mock_response(cls, prompt: str) -> str:
