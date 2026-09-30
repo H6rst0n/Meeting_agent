@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Meeting Agent - 手機獨立會議助理</title>
+  
+  <!-- PWA & Mobile Meta -->
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MeetingAgent">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Marked.js for Markdown parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap');
+    body {
+      font-family: 'Plus Jakarta Sans', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    input, textarea, p, span {
+      user-select: text;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      70% { transform: scale(1.05); box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .record-btn-active { animation: pulse-ring 2s infinite cubic-bezier(0.4, 0, 0.6, 1); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 20px); }
+    .markdown-body h1, .markdown-body h2, .markdown-body h3 { font-weight: 700; margin-top: 1rem; margin-bottom: 0.5rem; color: inherit; }
+    .markdown-body h1 { font-size: 1.3rem; }
+    .markdown-body h2 { font-size: 1.15rem; }
+    .markdown-body h3 { font-size: 1rem; }
+    .markdown-body ul, .markdown-body ol { padding-left: 1.25rem; margin-bottom: 0.75rem; }
+    .markdown-body li { margin-bottom: 0.25rem; }
+    .markdown-body p { margin-bottom: 0.75rem; line-height: 1.6; }
+    .markdown-body strong { color: #4f46e5; }
+    .dark .markdown-body strong { color: #818cf8; }
+  </style>
+</head>
+<body class="h-full bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 flex flex-col antialiased">
+
+  <!-- Mobile Top Bar -->
+  <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-3.5 py-2.5">
+    <div class="max-w-md mx-auto flex items-center justify-between gap-2">
+      <!-- Title & Live Status -->
+      <div class="flex items-center gap-2 min-w-0 flex-1">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-sm shadow-sm flex-shrink-0">
+          🎙️
+        </div>
+        <div class="min-w-0 flex-1">
+          <input 
+            type="text" 
+            id="meeting-title" 
+            value="未命名會議" 
+            class="w-full bg-transparent font-semibold text-sm text-slate-800 dark:text-slate-100 border-b border-transparent focus:border-indigo-500 focus:outline-none transition-colors truncate"
+          />
+          <div class="flex items-center gap-2 text-xs text-slate-400 mt-0.5">
+            <span id="recording-status-badge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+              <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> 待機中
+            </span>
+            <span class="font-mono font-semibold text-slate-600 dark:text-slate-300 text-xs" id="timer-display">00:00:00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="flex items-center gap-1 flex-shrink-0">
+        <!-- Export -->
+        <button id="export-btn" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title="匯出紀錄">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+        </button>
+        <!-- History Drawer -->
+        <button id="open-history-btn" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title="歷史紀錄">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+        </button>
+        <!-- Settings -->
+        <button id="open-settings-btn" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title="AI 金鑰設定">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Hero Record Control Panel -->
+  <section class="bg-gradient-to-b from-white to-slate-50 dark:from-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 py-3.5 flex-shrink-0">
+    <div class="max-w-md mx-auto flex flex-col items-center gap-2.5">
+      <!-- Waveform Visualizer -->
+      <canvas id="visualizer" width="220" height="32" class="w-full max-w-[220px] rounded-full bg-slate-100 dark:bg-slate-800"></canvas>
+
+      <!-- Center Big Record Button Group -->
+      <div class="flex items-center justify-center gap-5">
+        <!-- Pause Button -->
+        <button id="pause-btn" class="hidden w-11 h-11 rounded-full flex items-center justify-center bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 shadow">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M10 9v6m4-6v6" /></svg>
+        </button>
+
+        <!-- Big Mic Button -->
+        <div class="flex flex-col items-center gap-1">
+          <button id="record-btn" class="w-16 h-16 rounded-full flex items-center justify-center bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl active:scale-95 transition-all">
+            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 100-6 3 3 0 000 6z" /></svg>
+          </button>
+          <span id="record-btn-label" class="text-xs font-semibold text-slate-600 dark:text-slate-300">開始錄音</span>
+        </div>
+
+        <!-- Stop & Finish Meeting -->
+        <button id="stop-btn" class="hidden w-11 h-11 rounded-full flex items-center justify-center bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400 shadow">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+        </button>
+      </div>
+
+      <!-- Language Selectors -->
+      <div class="flex flex-wrap items-center justify-center gap-2 text-xs">
+        <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700">
+          <span class="text-slate-400">🎤 語音：</span>
+          <select id="source-lang" class="bg-transparent font-medium text-slate-700 dark:text-slate-200 focus:outline-none">
+            <option value="zh-TW">中文 (台灣)</option>
+            <option value="en-US">English (英文)</option>
+            <option value="ja-JP">日本語 (日文)</option>
+            <option value="zh-CN">中文 (普通話)</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700">
+          <span class="text-slate-400">✨ 輸出：</span>
+          <select id="output-lang" class="bg-transparent font-medium text-slate-700 dark:text-slate-200 focus:outline-none">
+            <option value="zh-TW">繁體中文</option>
+            <option value="en">English</option>
+            <option value="ja">日本語</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Mobile Functional Tabs -->
+  <nav class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2 flex-shrink-0">
+    <div class="max-w-md mx-auto flex items-center justify-between gap-1">
+      <button class="tab-btn flex-1 py-2.5 text-center text-xs border-b-2 border-indigo-600 text-indigo-600 font-semibold" data-tab="transcript">
+        🎙️ 逐字稿
+      </button>
+      <button class="tab-btn flex-1 py-2.5 text-center text-xs border-b-2 border-transparent text-slate-500" data-tab="live_summary">
+        ⚡ 即時快訊
+      </button>
+      <button class="tab-btn flex-1 py-2.5 text-center text-xs border-b-2 border-transparent text-slate-500" data-tab="final_summary">
+        📋 重點報告
+      </button>
+      <button class="tab-btn flex-1 py-2.5 text-center text-xs border-b-2 border-transparent text-slate-500" data-tab="qa">
+        💡 講者提問
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Scrollable Body -->
+  <main class="flex-1 overflow-y-auto p-3.5 safe-bottom">
+    <div class="max-w-md mx-auto h-full">
+
+      <!-- Tab: Transcript -->
+      <section id="tab-transcript" class="tab-pane h-full flex flex-col">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-2 px-1">
+          <span id="segment-count">0 段話語</span>
+          <button id="clear-btn" class="hover:text-red-500">清空文字</button>
+        </div>
+        <div id="transcript-container" class="flex-1 overflow-y-auto space-y-2 pb-16">
+          <div id="transcript-list" class="space-y-2">
+            <div class="py-12 text-center text-slate-400 text-xs">
+              手機端獨立收音與轉錄。<br>點擊上方大麥克風按鈕開始。
+            </div>
+          </div>
+          <div id="interim-bubble" class="hidden p-2.5 rounded-xl border border-dashed border-indigo-300 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/20 text-xs italic text-indigo-600 dark:text-indigo-400">
+            正在聆聽講者發言...
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Live Summary -->
+      <section id="tab-live_summary" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-2.5 px-1">
+          <h3 class="text-xs font-bold text-slate-700 dark:text-slate-300">實時滾動摘要 (中途跟上)</h3>
+          <button id="refresh-live-summary-btn" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">
+            更新快訊
+          </button>
+        </div>
+        <div id="live-summary-content" class="flex-1 overflow-y-auto p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 text-xs leading-relaxed">
+          <p class="text-slate-400 italic">演講進行中隨時點擊「更新快訊」，AI 自動條列目前最新要點。</p>
+        </div>
+      </section>
+
+      <!-- Tab: Final Summary -->
+      <section id="tab-final_summary" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-2.5 px-1">
+          <h3 class="text-xs font-bold text-slate-700 dark:text-slate-300">完整結案報告</h3>
+          <button id="generate-final-summary-btn" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">
+            生成終結報告
+          </button>
+        </div>
+        <div id="final-summary-content" class="flex-1 overflow-y-auto p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 text-xs leading-relaxed">
+          <p class="text-slate-400 italic">演講結束後點擊上方按鈕，自動歸納核心主旨、關鍵論點與行動項目。</p>
+        </div>
+      </section>
+
+      <!-- Tab: QA Ideas -->
+      <section id="tab-qa" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-2.5 px-1">
+          <h3 class="text-xs font-bold text-slate-700 dark:text-slate-300">講者提問與腦力激盪</h3>
+          <button id="generate-qa-btn" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">
+            產生提問題目
+          </button>
+        </div>
+        <div id="qa-list" class="flex-1 overflow-y-auto space-y-2.5 pb-8">
+          <p class="text-slate-400 italic text-xs">點擊「產生提問題目」，AI 自動提煉技術深探、挑戰反思與未來應用的問題（附一鍵複製與外語對照）。</p>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Settings Modal (Direct Browser AI Key) -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+    <div class="w-full max-w-sm bg-white dark:bg-slate-800 rounded-2xl shadow-2xl p-5 border border-slate-200 dark:border-slate-700">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-bold text-sm">⚙️ 手機獨立 AI 金鑰設定</h3>
+        <button id="close-settings-btn" class="text-slate-400 text-lg">&times;</button>
+      </div>
+      <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
+        手機獨立版完全由您的手機直接連線 Google Gemini 官方 API，免開任何電腦！金鑰僅保存在您這台手機內部。
+      </p>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold mb-1">Google Gemini API Key：</label>
+          <input type="password" id="gemini-key-input" placeholder="貼上 AIzaSy... 金鑰" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 font-mono text-xs focus:outline-none">
+          <p class="text-[10px] text-indigo-600 dark:text-indigo-400 mt-1">
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline">點此至 Google AI Studio 免費申請 API Key</a>
+          </p>
+        </div>
+      </div>
+      <div class="mt-4 flex justify-end">
+        <button id="save-settings-btn" class="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs shadow">
+          儲存並套用
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Drawer -->
+  <div id="history-backdrop" class="hidden fixed inset-0 z-40 bg-black/50"></div>
+  <aside id="history-drawer" class="fixed top-0 right-0 z-50 w-full max-w-xs h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl transform translate-x-full transition-transform duration-300 flex flex-col p-4">
+    <div class="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+      <h3 class="font-bold text-sm">📚 手機歷史紀錄</h3>
+      <button id="close-history-btn" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <button id="new-meeting-btn" class="mt-3 w-full py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold shadow">
+      ＋ 開啟全新會議
+    </button>
+    <div id="history-list" class="flex-1 overflow-y-auto mt-3 space-y-2 text-xs"></div>
+  </aside>
+
+  <!-- Standalone Script -->
+  <script>
+    const Standalone = {
+      state: {
+        recordingState: 'idle',
+        timerSec: 0,
+        timerId: null,
+        session: null,
+        geminiKey: localStorage.getItem('meeting_gemini_key') || '',
+        mediaRecorder: null,
+        audioChunks: [],
+        audioBlob: null
+      },
+
+      init() {
+        this.cacheDom();
+        this.bindEvents();
+        this.initSpeech();
+        this.createNewSession();
+        this.loadHistory();
+      },
+
+      cacheDom() {
+        this.dom = {
+          recordBtn: document.getElementById('record-btn'),
+          recordBtnLabel: document.getElementById('record-btn-label'),
+          pauseBtn: document.getElementById('pause-btn'),
+          stopBtn: document.getElementById('stop-btn'),
+          statusBadge: document.getElementById('recording-status-badge'),
+          timerDisplay: document.getElementById('timer-display'),
+          meetingTitle: document.getElementById('meeting-title'),
+          sourceLang: document.getElementById('source-lang'),
+          outputLang: document.getElementById('output-lang'),
+          transcriptList: document.getElementById('transcript-list'),
+          interimBubble: document.getElementById('interim-bubble'),
+          liveSummaryContent: document.getElementById('live-summary-content'),
+          finalSummaryContent: document.getElementById('final-summary-content'),
+          qaList: document.getElementById('qa-list'),
+          segmentCount: document.getElementById('segment-count'),
+          canvas: document.getElementById('visualizer'),
+          tabBtns: document.querySelectorAll('.tab-btn'),
+          tabPanes: document.querySelectorAll('.tab-pane'),
+          settingsModal: document.getElementById('settings-modal'),
+          geminiKeyInput: document.getElementById('gemini-key-input'),
+          historyDrawer: document.getElementById('history-drawer'),
+          historyBackdrop: document.getElementById('history-backdrop'),
+          historyList: document.getElementById('history-list'),
+          exportBtn: document.getElementById('export-btn')
+        };
+      },
+
+      bindEvents() {
+        this.dom.recordBtn.onclick = () => this.handleRecordClick();
+        this.dom.pauseBtn.onclick = () => this.handlePause();
+        this.dom.stopBtn.onclick = () => this.handleStop();
+        
+        this.dom.tabBtns.forEach(btn => {
+          btn.onclick = () => this.switchTab(btn.dataset.tab);
+        });
+
+        document.getElementById('refresh-live-summary-btn').onclick = () => this.generateSummary(true);
+        document.getElementById('generate-final-summary-btn').onclick = () => this.generateSummary(false);
+        document.getElementById('generate-qa-btn').onclick = () => this.generateQA();
+        document.getElementById('clear-btn').onclick = () => {
+          if (confirm('確定清空逐字稿？')) {
+            this.state.session.transcripts = [];
+            this.dom.transcriptList.innerHTML = '';
+            this.saveSession();
+          }
+        };
+
+        this.dom.exportBtn.onclick = () => this.exportMarkdown();
+
+        document.getElementById('open-settings-btn').onclick = () => {
+          this.dom.geminiKeyInput.value = this.state.geminiKey;
+          this.dom.settingsModal.classList.remove('hidden');
+        };
+        document.getElementById('close-settings-btn').onclick = () => {
+          this.dom.settingsModal.classList.add('hidden');
+        };
+        document.getElementById('save-settings-btn').onclick = () => {
+          this.state.geminiKey = this.dom.geminiKeyInput.value.trim();
+          localStorage.setItem('meeting_gemini_key', this.state.geminiKey);
+          this.dom.settingsModal.classList.add('hidden');
+          alert('設定已儲存！');
+        };
+
+        document.getElementById('open-history-btn').onclick = () => {
+          this.loadHistory();
+          this.dom.historyDrawer.classList.remove('translate-x-full');
+          this.dom.historyBackdrop.classList.remove('hidden');
+        };
+        document.getElementById('close-history-btn').onclick = () => {
+          this.dom.historyDrawer.classList.add('translate-x-full');
+          this.dom.historyBackdrop.classList.add('hidden');
+        };
+        document.getElementById('new-meeting-btn').onclick = () => {
+          this.createNewSession();
+          this.dom.historyDrawer.classList.add('translate-x-full');
+          this.dom.historyBackdrop.classList.add('hidden');
+        };
+      },
+
+      createNewSession() {
+        const d = new Date();
+        const title = `${d.toLocaleDateString()} ${d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} 會議`;
+        this.state.session = {
+          id: 'sess_' + Date.now(),
+          title: title,
+          duration: 0,
+          transcripts: [],
+          liveSummary: '',
+          finalSummary: '',
+          qa: []
+        };
+        this.dom.meetingTitle.value = title;
+        this.dom.timerDisplay.textContent = '00:00:00';
+        this.state.timerSec = 0;
+        this.dom.transcriptList.innerHTML = '<div class="py-12 text-center text-slate-400 text-xs">手機端獨立收音與轉錄。<br>點擊上方大麥克風按鈕開始。</div>';
+        this.dom.liveSummaryContent.innerHTML = '<p class="text-slate-400 italic">演講進行中隨時點擊「更新快訊」，AI 自動條列目前最新要點。</p>';
+        this.dom.finalSummaryContent.innerHTML = '<p class="text-slate-400 italic">演講結束後點擊上方按鈕，自動歸納核心主旨、關鍵論點與行動項目。</p>';
+        this.dom.qaList.innerHTML = '<p class="text-slate-400 italic text-xs">點擊「產生提問題目」，AI 自動提煉技術深探、挑戰反思與未來應用的問題。</p>';
+      },
+
+      initSpeech() {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) {
+          alert('您的瀏覽器不支援 Web Speech 語音識別，請使用 iPhone Safari 或 Android Chrome。');
+          return;
+        }
+        this.recognition = new SpeechRec();
+        this.recognition.continuous = true;
+        this.recognition.interimResults = true;
+        this.recognition.lang = this.dom.sourceLang.value;
+
+        this.recognition.onresult = (e) => {
+          let interim = '';
+          for (let i = e.resultIndex; i < e.results.length; ++i) {
+            if (e.results[i].isFinal) {
+              const text = e.results[i][0].transcript.trim();
+              if (text) this.appendSegment(text);
+            } else {
+              interim += e.results[i][0].transcript;
+            }
+          }
+          if (interim) {
+            this.dom.interimBubble.classList.remove('hidden');
+            this.dom.interimBubble.textContent = interim;
+          } else {
+            this.dom.interimBubble.classList.add('hidden');
+          }
+        };
+
+        this.recognition.onend = () => {
+          if (this.state.recordingState === 'recording') {
+            try { this.recognition.start(); } catch (_) {}
+          }
+        };
+      },
+
+      appendSegment(text) {
+        this.dom.interimBubble.classList.add('hidden');
+        const ts = this.formatTime(this.state.timerSec);
+        const seg = { timestamp: ts, text: text };
+        this.state.session.transcripts.push(seg);
+
+        const el = document.createElement('div');
+        el.className = 'p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm text-xs';
+        el.innerHTML = `
+          <div class="flex justify-between text-slate-400 text-[10px] mb-1">
+            <span class="font-medium text-indigo-500">講者</span>
+            <span>${ts}</span>
+          </div>
+          <p class="text-slate-800 dark:text-slate-200 leading-relaxed">${text}</p>
+        `;
+        this.dom.transcriptList.appendChild(el);
+        this.dom.segmentCount.textContent = `${this.state.session.transcripts.length} 段話語`;
+        this.saveSession();
+      },
+
+      async handleRecordClick() {
+        if (this.state.recordingState === 'idle') {
+          // Screen WakeLock
+          if ('wakeLock' in navigator) {
+            try { this.wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+          }
+          this.recognition.lang = this.dom.sourceLang.value;
+          this.recognition.start();
+          this.startTimer();
+          this.setUI('recording');
+        } else if (this.state.recordingState === 'recording') {
+          this.handlePause();
+        } else {
+          // paused -> resume
+          this.recognition.start();
+          this.startTimer();
+          this.setUI('recording');
+        }
+      },
+
+      handlePause() {
+        this.recognition.stop();
+        this.stopTimer();
+        this.setUI('paused');
+      },
+
+      handleStop() {
+        this.recognition.stop();
+        this.stopTimer();
+        this.setUI('idle');
+        if (this.wakeLock) { this.wakeLock.release().catch(console.warn); }
+        this.saveSession();
+        if (this.state.session.transcripts.length > 0) {
+          this.switchTab('final_summary');
+          this.generateSummary(false);
+          this.generateQA();
+        }
+      },
+
+      setUI(st) {
+        this.state.recordingState = st;
+        if (st === 'recording') {
+          this.dom.statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-700';
+          this.dom.statusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-600 animate-ping"></span> 錄音中';
+          this.dom.recordBtn.className = 'w-16 h-16 rounded-full flex items-center justify-center bg-red-600 text-white shadow-xl record-btn-active';
+          this.dom.recordBtnLabel.textContent = '暫停';
+          this.dom.pauseBtn.classList.remove('hidden');
+          this.dom.stopBtn.classList.remove('hidden');
+        } else if (st === 'paused') {
+          this.dom.statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-700';
+          this.dom.statusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> 暫停中';
+          this.dom.recordBtn.className = 'w-16 h-16 rounded-full flex items-center justify-center bg-amber-500 text-white shadow-xl';
+          this.dom.recordBtnLabel.textContent = '繼續';
+        } else {
+          this.dom.statusBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-700';
+          this.dom.statusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> 待機中';
+          this.dom.recordBtn.className = 'w-16 h-16 rounded-full flex items-center justify-center bg-indigo-600 text-white shadow-xl';
+          this.dom.recordBtnLabel.textContent = '開始錄音';
+          this.dom.pauseBtn.classList.add('hidden');
+          this.dom.stopBtn.classList.add('hidden');
+        }
+      },
+
+      startTimer() {
+        if (this.state.timerId) clearInterval(this.state.timerId);
+        this.state.timerId = setInterval(() => {
+          this.state.timerSec++;
+          this.dom.timerDisplay.textContent = this.formatTime(this.state.timerSec);
+        }, 1000);
+      },
+
+      stopTimer() {
+        if (this.state.timerId) clearInterval(this.state.timerId);
+      },
+
+      formatTime(s) {
+        const m = Math.floor(s / 60).toString().padStart(2, '0');
+        const sec = (s % 60).toString().padStart(2, '0');
+        return `00:${m}:${sec}`;
+      },
+
+      switchTab(tab) {
+        this.dom.tabBtns.forEach(btn => {
+          const isTarget = btn.dataset.tab === tab;
+          btn.className = isTarget 
+            ? 'tab-btn flex-1 py-2.5 text-center text-xs border-b-2 border-indigo-600 text-indigo-600 font-semibold'
+            : 'tab-btn flex-1 py-2.5 text-center text-xs border-b-2 border-transparent text-slate-500';
+        });
+        this.dom.tabPanes.forEach(pane => {
+          pane.id === `tab-${tab}` ? pane.classList.remove('hidden') : pane.classList.add('hidden');
+        });
+      },
+
+      async callGemini(prompt) {
+        if (!this.state.geminiKey) {
+          alert('請先點擊右上角「⚙️」設定您的 Google Gemini API Key！');
+          this.dom.settingsModal.classList.remove('hidden');
+          throw new Error('未設定 API Key');
+        }
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${this.state.geminiKey}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.3 }
+          })
+        });
+        if (!res.ok) {
+          const err = await res.text();
+          throw new Error(`Gemini API 錯誤: ${err}`);
+        }
+        const data = await res.json();
+        return data.candidates[0].content.parts[0].text;
+      },
+
+      async generateSummary(isLive) {
+        const text = this.state.session.transcripts.map(t => `[${t.timestamp}] ${t.text}`).join('\n');
+        if (!text) return alert('尚無逐字稿。');
+
+        const container = isLive ? this.dom.liveSummaryContent : this.dom.finalSummaryContent;
+        container.innerHTML = '<div class="py-4 text-center text-indigo-600 text-xs">AI 正在深度總結中...</div>';
+
+        const outLang = this.dom.outputLang.value;
+        const prompt = isLive
+          ? `請根據以下研討會演講逐字稿片段，為聽眾條列 3~5 點正在發生的即時快訊重點，使用 ${outLang} 輸出：\n\n${text}`
+          : `請將以下研討會逐字稿整理為專業的會議報告，包含【📌 會議核心主旨】、【🔑 關鍵重點論據】與【📋 結論與行動項目】，格式為清晰 Markdown，使用 ${outLang} 輸出：\n\n${text}`;
+
+        try {
+          const res = await this.callGemini(prompt);
+          container.innerHTML = `<div class="markdown-body">${window.marked.parse(res)}</div>`;
+          if (isLive) this.state.session.liveSummary = res;
+          else this.state.session.finalSummary = res;
+          this.saveSession();
+        } catch (e) {
+          container.innerHTML = `<div class="text-rose-500 text-xs">${e.message}</div>`;
+        }
+      },
+
+      async generateQA() {
+        const text = this.state.session.transcripts.map(t => t.text).join('\n');
+        if (!text) return alert('尚無逐字稿。');
+
+        this.dom.qaList.innerHTML = '<div class="py-4 text-center text-indigo-600 text-xs">AI 正在挖掘深度提問題目...</div>';
+
+        const outLang = this.dom.outputLang.value;
+        const srcLang = this.dom.sourceLang.value;
+        const prompt = `根據以下研討會內容，產出 4 個能向講者深入發問的高水準問題（涵蓋技術深探、挑戰瓶頸、未來應用）。
+語言要求：主要提問使用 ${outLang}，講者原話語言為 ${srcLang}。若講者語言為外語，請在 target_lang_question 提供該外語翻譯版本。
+請嚴格輸出 JSON Array 格式：[{"category": "技術深探", "question": "問題內容", "target_lang_question": "外語翻譯提問", "context": "背景"}]\n\n逐字稿：\n${text}`;
+
+        try {
+          const raw = await this.callGemini(prompt);
+          const clean = raw.replace(/```json/g, '').replace(/```/g, '').trim();
+          const items = JSON.parse(clean);
+          this.dom.qaList.innerHTML = '';
+          items.forEach(q => {
+            const card = document.createElement('div');
+            card.className = 'p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 text-xs space-y-2';
+            card.innerHTML = `
+              <div class="flex justify-between items-center">
+                <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 text-[10px] font-semibold">${q.category}</span>
+                <button class="text-indigo-600 dark:text-indigo-400 font-medium hover:underline copy-btn">複製發問</button>
+              </div>
+              <p class="font-medium text-slate-800 dark:text-slate-200 leading-snug">${q.question}</p>
+              ${q.target_lang_question ? `<p class="text-slate-500 text-[11px] bg-slate-50 dark:bg-slate-700/50 p-2 rounded">${q.target_lang_question}</p>` : ''}
+            `;
+            card.querySelector('.copy-btn').onclick = () => {
+              navigator.clipboard.writeText(q.target_lang_question || q.question);
+              alert('已複製問題！可直接貼至線上會議聊天室或 Slido');
+            };
+            this.dom.qaList.appendChild(card);
+          });
+          this.state.session.qa = items;
+          this.saveSession();
+        } catch (e) {
+          this.dom.qaList.innerHTML = `<div class="text-rose-500 text-xs">${e.message}</div>`;
+        }
+      },
+
+      saveSession() {
+        if (!this.state.session) return;
+        const list = JSON.parse(localStorage.getItem('meeting_sessions') || '[]');
+        const idx = list.findIndex(s => s.id === this.state.session.id);
+        if (idx >= 0) list[idx] = this.state.session;
+        else list.unshift(this.state.session);
+        localStorage.setItem('meeting_sessions', JSON.stringify(list));
+      },
+
+      loadHistory() {
+        const list = JSON.parse(localStorage.getItem('meeting_sessions') || '[]');
+        this.dom.historyList.innerHTML = '';
+        if (list.length === 0) {
+          this.dom.historyList.innerHTML = '<p class="text-slate-400 text-center py-4">無歷史紀錄</p>';
+          return;
+        }
+        list.forEach(s => {
+          const item = document.createElement('div');
+          item.className = 'p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 flex justify-between items-center';
+          item.innerHTML = `
+            <div class="truncate flex-1 pr-2">
+              <div class="font-semibold text-slate-700 dark:text-slate-300 truncate">${s.title}</div>
+              <div class="text-[10px] text-slate-400">${s.transcripts.length} 段話</div>
+            </div>
+            <button class="text-rose-500 hover:underline del-btn">刪除</button>
+          `;
+          item.onclick = (e) => {
+            if (e.target.classList.contains('del-btn')) return;
+            this.state.session = s;
+            this.dom.meetingTitle.value = s.title;
+            this.dom.transcriptList.innerHTML = '';
+            s.transcripts.forEach(t => {
+              const el = document.createElement('div');
+              el.className = 'p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm text-xs';
+              el.innerHTML = `<span class="text-slate-400 text-[10px]">${t.timestamp}</span><p>${t.text}</p>`;
+              this.dom.transcriptList.appendChild(el);
+            });
+            this.dom.historyDrawer.classList.add('translate-x-full');
+            this.dom.historyBackdrop.classList.add('hidden');
+          };
+          item.querySelector('.del-btn').onclick = (e) => {
+            e.stopPropagation();
+            const remain = list.filter(x => x.id !== s.id);
+            localStorage.setItem('meeting_sessions', JSON.stringify(remain));
+            this.loadHistory();
+          };
+          this.dom.historyList.appendChild(item);
+        });
+      },
+
+      exportMarkdown() {
+        const s = this.state.session;
+        let md = `# ${s.title}\n\n`;
+        if (s.finalSummary) md += `## 📋 會議重點報告\n\n${s.finalSummary}\n\n`;
+        if (s.qa && s.qa.length) {
+          md += `## 💡 講者提問與腦力激盪\n\n`;
+          s.qa.forEach(q => {
+            md += `### [${q.category}] ${q.question}\n`;
+            if (q.target_lang_question) md += `- **外語版本**: ${q.target_lang_question}\n`;
+          });
+          md += '\n';
+        }
+        md += `## 📝 即時逐字稿全文\n\n`;
+        s.transcripts.forEach(t => {
+          md += `**[${t.timestamp}] 講者**: ${t.text}\n\n`;
+        });
+
+        const blob = new Blob([md], { type: 'text/markdown' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${s.title}.md`;
+        a.click();
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => Standalone.init());
+  </script>
+</body>
+</html>

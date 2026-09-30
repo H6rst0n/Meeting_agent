@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Meeting Agent - 即時會議紀錄與提問助手</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Marked.js for Markdown parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+  <!-- Custom Styles -->
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="h-full bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- Top Navigation Bar -->
+  <header class="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 py-2.5">
+    <div class="max-w-4xl mx-auto flex items-center justify-between gap-3">
+      <!-- Title & Status -->
+      <div class="flex items-center gap-2 min-w-0 flex-1">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white font-bold text-sm shadow-sm flex-shrink-0">
+          🎙️
+        </div>
+        <div class="min-w-0 flex-1">
+          <input 
+            type="text" 
+            id="meeting-title" 
+            value="未命名會議紀錄" 
+            class="w-full bg-transparent font-semibold text-sm sm:text-base text-slate-800 dark:text-slate-100 border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-indigo-500 focus:outline-none transition-colors truncate"
+            title="點擊以修改會議名稱"
+          />
+          <div class="flex items-center gap-2 text-xs text-slate-400 mt-0.5">
+            <span id="recording-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+              <span class="w-2 h-2 rounded-full bg-gray-400"></span> 待機中
+            </span>
+            <span class="font-mono font-semibold text-slate-600 dark:text-slate-300" id="timer-display">00:00:00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="flex items-center gap-1.5 flex-shrink-0">
+        <!-- History Drawer Button -->
+        <button id="open-history-btn" class="p-2 rounded-lg text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" title="歷史紀錄">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+        </button>
+
+        <!-- Export Menu -->
+        <div class="relative">
+          <button id="export-menu-btn" class="p-2 rounded-lg text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" title="匯出紀錄">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+          </button>
+          <div id="export-dropdown" class="hidden absolute right-0 mt-2 w-44 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-40 text-xs font-medium">
+            <button id="export-markdown-btn" class="w-full text-left px-3 py-2 hover:bg-indigo-50 dark:hover:bg-slate-700 flex items-center gap-2">
+              <span>📄 匯出 Markdown (.md)</span>
+            </button>
+            <button id="export-txt-btn" class="w-full text-left px-3 py-2 hover:bg-indigo-50 dark:hover:bg-slate-700 flex items-center gap-2">
+              <span>📝 匯出純文字 (.txt)</span>
+            </button>
+            <button id="export-json-btn" class="w-full text-left px-3 py-2 hover:bg-indigo-50 dark:hover:bg-slate-700 flex items-center gap-2">
+              <span>💾 匯出完整 JSON</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Settings Modal Button -->
+        <button id="open-settings-btn" class="p-2 rounded-lg text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" title="系統設定">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Hero Record Control Panel -->
+  <section class="bg-gradient-to-b from-white to-slate-50 dark:from-slate-900 dark:to-slate-900/50 border-b border-slate-200 dark:border-slate-800 px-4 py-4 sm:py-6 shadow-sm flex-shrink-0">
+    <div class="max-w-4xl mx-auto flex flex-col items-center gap-3">
+      
+      <!-- Audio Waveform Visualizer -->
+      <canvas id="visualizer" width="280" height="42" class="w-full max-w-xs"></canvas>
+
+      <!-- Main Action Button Group -->
+      <div class="flex items-center justify-center gap-4 sm:gap-6 mt-1">
+        
+        <!-- Pause Button (Hidden initially) -->
+        <button id="pause-btn" class="hidden w-12 h-12 rounded-full flex items-center justify-center bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 shadow transition-all" title="暫停收音">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M10 9v6m4-6v6" />
+          </svg>
+        </button>
+
+        <!-- Big Center Record Button -->
+        <div class="flex flex-col items-center gap-1.5">
+          <button id="record-btn" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl transition-transform active:scale-95">
+            <svg class="w-8 h-8 sm:w-9 sm:h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 100-6 3 3 0 000 6z" />
+            </svg>
+          </button>
+          <span id="record-btn-label" class="text-xs font-semibold text-slate-600 dark:text-slate-300 tracking-wider">開始錄音</span>
+        </div>
+
+        <!-- Stop & Finish Meeting Button (Hidden initially) -->
+        <button id="stop-btn" class="hidden w-12 h-12 rounded-full flex items-center justify-center bg-rose-100 hover:bg-rose-200 dark:bg-rose-950 dark:hover:bg-rose-900 text-rose-600 dark:text-rose-400 shadow transition-all" title="結束會議並總結">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+          </svg>
+        </button>
+
+      </div>
+
+      <!-- Quick Language Selectors Row -->
+      <div class="flex flex-wrap items-center justify-center gap-2 text-xs mt-1">
+        <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700">
+          <span class="text-slate-400">🎤 收音語系：</span>
+          <select id="source-lang-select" class="bg-transparent font-medium text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer">
+            <option value="zh-TW" class="dark:bg-slate-800">中文 (台灣)</option>
+            <option value="en-US" class="dark:bg-slate-800">English (英文)</option>
+            <option value="ja-JP" class="dark:bg-slate-800">日本語 (日文)</option>
+            <option value="zh-CN" class="dark:bg-slate-800">中文 (普通話)</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700">
+          <span class="text-slate-400">✨ 產出語系：</span>
+          <select id="output-lang-select" class="bg-transparent font-medium text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer">
+            <option value="zh-TW" class="dark:bg-slate-800">繁體中文</option>
+            <option value="en" class="dark:bg-slate-800">English</option>
+            <option value="ja" class="dark:bg-slate-800">日本語</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Optional Recorded Audio Player Bar -->
+      <div id="audio-player-container" class="hidden w-full max-w-md mt-1 p-2 bg-slate-100 dark:bg-slate-800 rounded-xl flex items-center gap-2">
+        <audio id="audio-player" controls class="w-full h-8"></audio>
+        <button id="download-audio-btn" class="p-1.5 rounded-lg bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-200 shadow-sm flex-shrink-0" title="下載錄音檔">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+        </button>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Mobile Functional Tabs Navigation -->
+  <nav class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2 flex-shrink-0">
+    <div class="max-w-4xl mx-auto flex items-center justify-between overflow-x-auto no-scrollbar gap-1">
+      <button class="tab-btn flex-1 min-w-[70px] py-3 text-center text-xs sm:text-sm border-b-2 border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400 font-semibold transition-all whitespace-nowrap" data-tab="transcript">
+        🎙️ 逐字稿
+      </button>
+      <button class="tab-btn flex-1 min-w-[70px] py-3 text-center text-xs sm:text-sm border-b-2 border-transparent text-slate-500 dark:text-slate-400 transition-all whitespace-nowrap" data-tab="live_summary">
+        ⚡ 即時快訊
+      </button>
+      <button class="tab-btn flex-1 min-w-[70px] py-3 text-center text-xs sm:text-sm border-b-2 border-transparent text-slate-500 dark:text-slate-400 transition-all whitespace-nowrap" data-tab="final_summary">
+        📋 重點報告
+      </button>
+      <button class="tab-btn flex-1 min-w-[70px] py-3 text-center text-xs sm:text-sm border-b-2 border-transparent text-slate-500 dark:text-slate-400 transition-all whitespace-nowrap" data-tab="qa">
+        💡 提問發想
+      </button>
+      <button class="tab-btn flex-1 min-w-[70px] py-3 text-center text-xs sm:text-sm border-b-2 border-transparent text-slate-500 dark:text-slate-400 transition-all whitespace-nowrap" data-tab="chat">
+        💬 AI 秘書
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Scrollable Content Container -->
+  <main class="flex-1 overflow-y-auto p-4 safe-bottom">
+    <div class="max-w-4xl mx-auto h-full">
+
+      <!-- Tab 1: Live Transcript -->
+      <section id="tab-transcript" class="tab-pane h-full flex flex-col">
+        <!-- Transcript sub-toolbar -->
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-2 px-1">
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="autoscroll-toggle" checked class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+            <span>自動捲動至最新</span>
+          </label>
+          <button id="clear-transcript-btn" class="hover:text-red-500 transition-colors">
+            清空紀錄
+          </button>
+        </div>
+
+        <!-- Transcript Stream -->
+        <div id="transcript-container" class="flex-1 overflow-y-auto space-y-2.5 pr-1 pb-16">
+          <div id="transcript-list" class="space-y-2.5">
+            <!-- Dynamically populated -->
+          </div>
+
+          <!-- Interim recognition bubble (speech in progress) -->
+          <div id="interim-bubble" class="hidden p-3 rounded-xl border border-dashed border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/20 text-xs italic text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
+            <span id="interim-text">正在聆聽講者發言...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Live Summary (Rolling during meeting) -->
+      <section id="tab-live_summary" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-3 px-1">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800 dark:text-slate-200">實時滾動摘要 (Live Catch-up)</h3>
+            <p class="text-xs text-slate-400">會議進行中隨時彙整最新論點，適合中途加入或回顧當前主題</p>
+          </div>
+          <button id="refresh-live-summary-btn" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 flex-shrink-0 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+            更新快訊
+          </button>
+        </div>
+        <div id="live-summary-content" class="flex-1 overflow-y-auto p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm leading-relaxed text-sm">
+          <!-- Content populated via JS -->
+        </div>
+      </section>
+
+      <!-- Tab 3: Final Comprehensive Summary -->
+      <section id="tab-final_summary" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-3 px-1">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800 dark:text-slate-200">完整會議結案報告 (Meeting Debrief)</h3>
+            <p class="text-xs text-slate-400">自動歸納核心主旨、關鍵重點論據、行動項目與決策</p>
+          </div>
+          <button id="generate-final-summary-btn" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 flex-shrink-0 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+            重新生成總結
+          </button>
+        </div>
+        <div id="final-summary-content" class="flex-1 overflow-y-auto p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm text-sm">
+          <!-- Markdown rendered content -->
+        </div>
+      </section>
+
+      <!-- Tab 4: Speaker Q&A & Brainstorming -->
+      <section id="tab-qa" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-3 px-1">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800 dark:text-slate-200">講者提問與腦力激盪題目 (Q&A Ideas)</h3>
+            <p class="text-xs text-slate-400">專為研討會打造：從技術深探、挑戰反思到跨領域應用的發問靈感</p>
+          </div>
+          <button id="generate-qa-btn" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 flex-shrink-0 transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+            產生發問建議
+          </button>
+        </div>
+        <div id="qa-list" class="flex-1 overflow-y-auto space-y-3 pb-8">
+          <!-- Cards populated via JS -->
+        </div>
+      </section>
+
+      <!-- Tab 5: AI Meeting Copilot Chat -->
+      <section id="tab-chat" class="tab-pane hidden h-full flex flex-col">
+        <div class="flex items-center justify-between mb-2 px-1">
+          <h3 class="text-sm font-bold text-slate-800 dark:text-slate-200">AI 會議即時秘書</h3>
+          <span class="text-xs text-slate-400">隨時詢問演講細節或尋求解答</span>
+        </div>
+
+        <!-- Chat messages container -->
+        <div id="chat-messages" class="flex-1 overflow-y-auto p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm space-y-3 mb-3">
+          <!-- Messages populated via JS -->
+        </div>
+
+        <!-- Chat Input Bar -->
+        <div class="flex items-center gap-2">
+          <input 
+            type="text" 
+            id="chat-input" 
+            placeholder="例如：講者剛才提到的第三點是什麼？" 
+            class="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <button id="send-chat-btn" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors">
+            送出
+          </button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+        <h3 class="font-bold text-base text-slate-800 dark:text-slate-100 flex items-center gap-2">
+          <span>⚙️</span> 系統與 AI 設定
+        </h3>
+        <button id="close-settings-btn" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">預設 AI 模型提供商：</label>
+          <select id="setting-provider" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-medium focus:outline-none">
+            <option value="gemini">Google Gemini (推薦：速度快、長文本支援大)</option>
+            <option value="openai">OpenAI (GPT-4o-mini)</option>
+            <option value="groq">Groq (極速 Llama-3.3)</option>
+            <option value="mock">離線模擬模式 (無需 API Key 即可測試)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Google Gemini API Key：</label>
+          <input type="password" id="setting-gemini-key" placeholder="貼上 AIzaSy... API Key" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-mono text-xs focus:outline-none">
+          <p class="text-[11px] text-slate-400 mt-1">可在 Google AI Studio 免費取得 Gemini API Key。</p>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">OpenAI API Key (選用)：</label>
+          <input type="password" id="setting-openai-key" placeholder="貼上 sk-... API Key" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-mono text-xs focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Groq API Key (選用)：</label>
+          <input type="password" id="setting-groq-key" placeholder="貼上 gsk_... API Key" class="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-mono text-xs focus:outline-none">
+        </div>
+
+        <!-- Network Info section for Mobile device connect -->
+        <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900 text-slate-600 dark:text-slate-300 leading-relaxed">
+          <p class="font-bold text-indigo-700 dark:text-indigo-300 mb-1 flex items-center gap-1">
+            <span>📱</span> 手機連線說明
+          </p>
+          <p id="network-url-display">正在偵測區網 IP...</p>
+          <p class="text-[11px] text-slate-400 mt-1.5">
+            提示：在手機瀏覽器輸入上述網址即可打開。手機建議使用 Chrome 或 Safari，並於彈出視窗允許麥克風權限。
+          </p>
+        </div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-2 bg-slate-50 dark:bg-slate-800/80">
+        <button id="save-settings-btn" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow-sm transition-colors">
+          儲存設定
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Drawer -->
+  <div id="history-backdrop" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm transition-opacity"></div>
+  <aside id="history-drawer" class="fixed top-0 right-0 z-50 w-full max-w-sm h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl transform translate-x-full transition-transform duration-300 flex flex-col">
+    <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <h3 class="font-bold text-base text-slate-800 dark:text-slate-100 flex items-center gap-2">
+        <span>📚</span> 歷史會議紀錄
+      </h3>
+      <button id="close-history-btn" class="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+      </button>
+    </div>
+
+    <div class="p-3 border-b border-slate-100 dark:border-slate-800">
+      <button id="new-meeting-btn" class="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm flex items-center justify-center gap-1.5 transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
+        開新會議紀錄
+      </button>
+    </div>
+
+    <div id="history-list" class="flex-1 overflow-y-auto p-3 space-y-2">
+      <!-- Session rows populated via JS -->
+    </div>
+  </aside>
+
+  <!-- Application Scripts -->
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/audio.js"></script>
+  <script src="/static/js/speech.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
