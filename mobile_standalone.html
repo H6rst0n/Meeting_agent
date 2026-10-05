@@ -953,6 +953,55 @@
         });
       },
 
+      async resolveGeminiModels(key) {
+        if (!key) return [];
+        for (const ver of ['v1beta', 'v1']) {
+          try {
+            const res = await fetch(`https://generativelanguage.googleapis.com/${ver}/models?key=${encodeURIComponent(key)}`, {
+              headers: { 'x-goog-api-key': key }
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (Array.isArray(data.models)) {
+                const supported = data.models
+                  .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+                  .map(m => ({
+                    version: ver,
+                    id: m.name.replace(/^models\//, '')
+                  }));
+                if (supported.length > 0) return supported;
+              }
+            }
+          } catch (e) {
+            console.warn(`Query models ${ver} error:`, e);
+          }
+        }
+        return [];
+      },
+
+      sortGeminiModels(models) {
+        const priorityOrder = [
+          'gemini-2.5-flash',
+          'gemini-3.5-flash',
+          'gemini-2.0-flash',
+          'gemini-2.0-flash-001',
+          'gemini-2.5-flash-lite',
+          'gemini-1.5-flash',
+          'gemini-1.5-flash-latest',
+          'gemini-2.5-pro',
+          'gemini-3.1-pro',
+          'gemini-1.5-pro',
+          'gemini-1.5-pro-latest'
+        ];
+        return [...models].sort((a, b) => {
+          let idxA = priorityOrder.indexOf(a.id);
+          let idxB = priorityOrder.indexOf(b.id);
+          if (idxA === -1) idxA = 999;
+          if (idxB === -1) idxB = 999;
+          return idxA - idxB;
+        });
+      },
+
       async testConnection() {
         const provider = this.dom.providerSelect.value;
         if (provider === 'groq') {
@@ -982,7 +1031,6 @@
               if (mRes.ok) {
                 const mData = await mRes.json();
                 const availableList = (mData.data || []).map(m => m.id);
-                // 排除語音模型、guard 模型、已退役模型
                 const validChatModels = availableList.filter(id => 
                   !id.includes('whisper') && 
                   !id.includes('guard') && 
@@ -998,7 +1046,6 @@
               console.warn('Query models error:', queryErr);
             }
 
-            // 2. 測試候選模型 (Groq 官方 2026 正式支援推薦之最新開放模型)
             const testCandidates = [
               preferredModel,
               'openai/gpt-oss-120b',
@@ -1063,65 +1110,23 @@
         this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 block';
         this.dom.testKeyResult.innerHTML = '⏳ 正在向 Google 查詢專案支援模型清單並驗證連線...';
 
-        let availableModels = [];
-        let queryErr = null;
-
-        // 1. 動態向 Google AI Studio 查詢該金鑰專案實際支援的模型清單
-        try {
-          const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {
-            headers: { 'x-goog-api-key': key }
-          });
-          if (listRes.ok) {
-            const listData = await listRes.json();
-            if (Array.isArray(listData.models)) {
-              availableModels = listData.models
-                .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-                .map(m => m.name.replace(/^models\//, ''));
-            }
-          } else {
-            const errData = await listRes.json().catch(() => ({}));
-            queryErr = { status: listRes.status, message: errData?.error?.message || listRes.statusText };
-          }
-        } catch (e) {
-          queryErr = { status: 0, message: e.message };
-        }
-
-        // 2. 依序排序最推薦的最新模型 (gemini-2.5-flash, gemini-3.8-flash, etc.)
-        const rank = [
-          'gemini-2.5-flash',
-          'gemini-3.8-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-2.5-pro',
-          'gemini-2.0-flash',
-          'gemini-2.0-flash-001',
-          'gemini-1.5-flash',
-          'gemini-1.5-flash-latest',
-          'gemini-1.5-pro'
-        ];
-
+        const liveModels = await this.resolveGeminiModels(key);
         let testCandidates = [];
-        if (availableModels.length > 0) {
-          const matchedRank = rank.filter(r => availableModels.includes(r));
-          const otherFlash = availableModels.filter(m => m.includes('flash') && !matchedRank.includes(m));
-          const rest = availableModels.filter(m => !matchedRank.includes(m) && !otherFlash.includes(m));
-          testCandidates = [...matchedRank, ...otherFlash, ...rest];
+        if (liveModels.length > 0) {
+          testCandidates = this.sortGeminiModels(liveModels);
         } else {
-          testCandidates = [
-            'gemini-2.5-flash',
-            'gemini-3.8-flash',
-            'gemini-2.5-flash-lite',
-            'gemini-2.5-pro',
-            'gemini-2.0-flash',
-            'gemini-1.5-flash'
-          ];
+          for (const fid of ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']) {
+            testCandidates.push({ version: 'v1beta', id: fid });
+            testCandidates.push({ version: 'v1', id: fid });
+          }
         }
 
         let successModel = null;
-        let lastErr = queryErr || null;
+        let lastErr = null;
 
-        for (const m of testCandidates) {
+        for (const target of testCandidates) {
           try {
-            const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`;
+            const testUrl = `https://generativelanguage.googleapis.com/${target.version}/models/${target.id}:generateContent?key=${encodeURIComponent(key)}`;
             const res = await fetch(testUrl, {
               method: 'POST',
               headers: { 
@@ -1134,7 +1139,7 @@
             });
 
             if (res.ok) {
-              successModel = m;
+              successModel = target.id;
               break;
             } else {
               const errData = await res.json().catch(() => ({}));
@@ -1152,7 +1157,7 @@
           this.state.workingModel = successModel;
           localStorage.setItem('meeting_gemini_model', successModel);
           this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-medium block';
-          const countInfo = availableModels.length > 0 ? `（專案授權共 ${availableModels.length} 個可用模型）` : '';
+          const countInfo = liveModels.length > 0 ? `（專案授權共 ${liveModels.length} 個可用模型）` : '';
           this.dom.testKeyResult.innerHTML = `✅ 連線成功！Google 帳號驗證通過，已自動選配最新適配模型 [<b>${successModel}</b>]${countInfo}，重點摘要與提問功能完全正常！`;
         } else {
           this.dom.testKeyResult.className = 'p-2.5 rounded-lg text-[11px] bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-300 block leading-relaxed';
@@ -1241,25 +1246,47 @@
           throw new Error('未設定 API Key');
         }
 
-        const modelsToTry = [
-          this.state.workingModel,
-          'gemini-2.5-flash',
-          'gemini-3.8-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-2.5-pro',
-          'gemini-2.0-flash',
-          'gemini-1.5-flash'
-        ].filter(Boolean);
+        const key = this.state.geminiKey.trim();
+
+        // 1. 動態向 Google 查詢該 API Key 當下真正開放的所有可用模型
+        let modelCandidates = [];
+        const liveModels = await this.resolveGeminiModels(key);
+        if (liveModels.length > 0) {
+          modelCandidates = this.sortGeminiModels(liveModels);
+        } else {
+          // 網路例外或 ListModels 受阻時的預設備用清單 (含 v1 與 v1beta)
+          const fallbackIds = [
+            'gemini-2.5-flash',
+            'gemini-2.0-flash',
+            'gemini-1.5-flash',
+            'gemini-2.5-pro',
+            'gemini-1.5-pro'
+          ];
+          for (const fid of fallbackIds) {
+            modelCandidates.push({ version: 'v1beta', id: fid });
+            modelCandidates.push({ version: 'v1', id: fid });
+          }
+        }
+
+        // 若先前已有成功運作過的 workingModel，將其優先嘗試
+        if (this.state.workingModel) {
+          const wIdx = modelCandidates.findIndex(m => m.id === this.state.workingModel);
+          if (wIdx > 0) {
+            const wm = modelCandidates.splice(wIdx, 1)[0];
+            modelCandidates.unshift(wm);
+          }
+        }
+
         let lastError = null;
 
-        for (const targetModel of [...new Set(modelsToTry)]) {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${encodeURIComponent(this.state.geminiKey)}`;
+        for (const target of modelCandidates) {
+          const url = `https://generativelanguage.googleapis.com/${target.version}/models/${target.id}:generateContent?key=${encodeURIComponent(key)}`;
           try {
             const res = await fetch(url, {
               method: 'POST',
               headers: { 
                 'Content-Type': 'application/json',
-                'x-goog-api-key': this.state.geminiKey
+                'x-goog-api-key': key
               },
               body: JSON.stringify({
                 contents: [{ parts: [{ text: prompt }] }],
@@ -1271,7 +1298,8 @@
               const data = await res.json();
               const candidate = data.candidates?.[0];
               if (candidate?.content?.parts?.[0]?.text) {
-                this.state.workingModel = targetModel;
+                this.state.workingModel = target.id;
+                localStorage.setItem('meeting_gemini_model', target.id);
                 return candidate.content.parts[0].text;
               } else if (candidate?.finishReason) {
                 throw new Error(`內容被安全策略攔截 (${candidate.finishReason})`);
@@ -1280,7 +1308,7 @@
               const errData = await res.json().catch(() => ({}));
               const msg = errData?.error?.message || '';
               if (res.status === 404 || res.status === 429) {
-                lastError = new Error(`模型 ${targetModel} 回應 ${res.status}: ${msg}`);
+                lastError = new Error(`模型 [${target.id}] 回應 ${res.status}: ${msg}`);
                 continue;
               }
               throw new Error(`${res.status}: ${msg}`);
@@ -1390,10 +1418,53 @@
             this.dom.transcriptList.innerHTML = '';
             s.transcripts.forEach(t => {
               const el = document.createElement('div');
-              el.className = 'p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm text-xs';
-              el.innerHTML = `<span class="text-slate-400 text-[10px]">${t.timestamp}</span><p>${t.text}</p>`;
+              el.className = 'p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-800 shadow-sm text-xs cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors';
+              el.innerHTML = `
+                <div class="flex justify-between text-slate-400 text-[10px] mb-1">
+                  <span class="font-medium text-indigo-500">講者</span>
+                  <span class="font-mono text-indigo-600 dark:text-indigo-400">${t.timestamp}</span>
+                </div>
+                <p class="text-slate-800 dark:text-slate-200 leading-relaxed">${t.text}</p>
+              `;
               this.dom.transcriptList.appendChild(el);
             });
+            this.dom.segmentCount.textContent = `${s.transcripts.length} 段話語`;
+
+            if (s.liveSummary) {
+              this.dom.liveSummaryContent.innerHTML = `<div class="markdown-body">${window.marked.parse(s.liveSummary)}</div>`;
+            } else {
+              this.dom.liveSummaryContent.innerHTML = '<p class="text-slate-400 italic">演講進行中隨時點擊「更新快訊」，AI 自動條列目前最新要點。</p>';
+            }
+
+            if (s.finalSummary) {
+              this.dom.finalSummaryContent.innerHTML = `<div class="markdown-body">${window.marked.parse(s.finalSummary)}</div>`;
+            } else {
+              this.dom.finalSummaryContent.innerHTML = '<p class="text-slate-400 italic">演講結束後點擊上方按鈕，自動歸納核心主旨、關鍵論點與行動項目。</p>';
+            }
+
+            if (s.qa && s.qa.length > 0) {
+              this.dom.qaList.innerHTML = '';
+              s.qa.forEach(q => {
+                const card = document.createElement('div');
+                card.className = 'p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 text-xs space-y-2';
+                card.innerHTML = `
+                  <div class="flex justify-between items-center">
+                    <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 text-[10px] font-semibold">${q.category}</span>
+                    <button class="text-indigo-600 dark:text-indigo-400 font-medium hover:underline copy-btn">複製發問</button>
+                  </div>
+                  <p class="font-medium text-slate-800 dark:text-slate-200 leading-snug">${q.question}</p>
+                  ${q.target_lang_question ? `<p class="text-slate-500 text-[11px] bg-slate-50 dark:bg-slate-700/50 p-2 rounded">${q.target_lang_question}</p>` : ''}
+                `;
+                card.querySelector('.copy-btn').onclick = () => {
+                  navigator.clipboard.writeText(q.target_lang_question || q.question);
+                  alert('已複製問題！');
+                };
+                this.dom.qaList.appendChild(card);
+              });
+            } else {
+              this.dom.qaList.innerHTML = '<p class="text-slate-400 italic text-xs">點擊「產生提問題目」，AI 自動提煉技術深探、挑戰反思與未來應用的問題。</p>';
+            }
+
             this.dom.historyDrawer.classList.add('translate-x-full');
             this.dom.historyBackdrop.classList.add('hidden');
           };
